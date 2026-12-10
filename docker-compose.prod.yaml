@@ -52,4 +52,11 @@ services:
       - SIRIUS_API_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
       - API_BASE_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
       - SIRIUS_API_KEY_FILE=${SIRIUS_API_KEY_FILE:-/run/secrets/sirius_api_key}
+      - NSE_REPO_URL=${NSE_REPO_URL:-https://github.com/SiriusScan/sirius-nse.git}
+      - NSE_REPO_REF=${NSE_REPO_REF:-main}
+      - NSE_SYNC_INTERVAL=${NSE_SYNC_INTERVAL:-1h}
+      - NSE_AUTO_UPDATE=${NSE_AUTO_UPDATE:-true}
+      - NSE_BASE_PATH=${NSE_BASE_PATH:-/sirius-nse}
+      - AGENT_TEMPLATE_SYNC_INTERVAL=${AGENT_TEMPLATE_SYNC_INTERVAL:-1h}
+      - AGENT_TEMPLATE_AUTO_SYNC=${AGENT_TEMPLATE_AUTO_SYNC:-true}
     restart: unless-stopped

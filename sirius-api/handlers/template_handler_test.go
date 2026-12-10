@@ -122,20 +122,22 @@ func TestScribeOnlyVulnerabilityTemplate(t *testing.T) {
 	}
 }
 
-func TestTemplateWritesRejectInvalidScriptEntries(t *testing.T) {
+func TestTemplateWritesWarnAndFailOpenOnInvalidScriptEntries(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		method  string
-		path    string
-		scripts []string
-		badRef  string
+		name       string
+		method     string
+		path       string
+		scripts    []string
+		wantStatus int
+		wantSaved  []string
 	}{
-		{"invalid Scribe ID", http.MethodPost, "/templates/", []string{"scribe:Foo"}, "scribe:Foo"},
-		{"comma expression", http.MethodPost, "/templates/", []string{"a,b"}, "a,b"},
-		{"boolean expression after wildcard", http.MethodPut, "/templates/test", []string{"*", "default and safe"}, "default and safe"},
-		{"unknown namespace", http.MethodPost, "/templates/", []string{"sirius:other"}, "sirius:other"},
+		{"invalid Scribe ID skipped with warning", http.MethodPost, "/templates/", []string{"scribe:Foo", "http-title"}, http.StatusCreated, []string{"http-title"}},
+		{"comma expression skipped with warning", http.MethodPost, "/templates/", []string{"a,b"}, http.StatusCreated, []string{}},
+		{"boolean expression after wildcard skipped", http.MethodPut, "/templates/test", []string{"*", "default and safe"}, http.StatusOK, []string{"*"}},
+		{"unknown namespace skipped", http.MethodPost, "/templates/", []string{"sirius:other", "scribe:valid-mod"}, http.StatusCreated, []string{"scribe:valid-mod"}},
+		{"NSE glob preserved", http.MethodPost, "/templates/", []string{"http-vuln-*", "ssl-*"}, http.StatusCreated, []string{"http-vuln-*", "ssl-*"}},
 	}
 
 	for _, tt := range tests {
@@ -145,7 +147,6 @@ func TestTemplateWritesRejectInvalidScriptEntries(t *testing.T) {
 			if tt.method == http.MethodPut {
 				state.values[key] = `{"id":"test","type":"custom","enabled_scripts":["scribe:x"]}`
 			}
-			before := state.values[key]
 			body, err := json.Marshal(Template{
 				ID:             "test",
 				Name:           "Test template",
@@ -155,15 +156,10 @@ func TestTemplateWritesRejectInvalidScriptEntries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var payload struct {
-				Error string `json:"error"`
-			}
-			requestTemplate(t, newTemplateTestApp(state), tt.method, tt.path, string(body), http.StatusBadRequest, &payload)
-			if !strings.Contains(payload.Error, tt.badRef) {
-				t.Errorf("error = %q, want it to name %q", payload.Error, tt.badRef)
-			}
-			if state.values[key] != before {
-				t.Error("rejected request modified the store")
+			var saved Template
+			requestTemplate(t, newTemplateTestApp(state), tt.method, tt.path, string(body), tt.wantStatus, &saved)
+			if !reflect.DeepEqual(saved.EnabledScripts, tt.wantSaved) && !(len(saved.EnabledScripts) == 0 && len(tt.wantSaved) == 0) {
+				t.Errorf("saved scripts = %v, want %v", saved.EnabledScripts, tt.wantSaved)
 			}
 		})
 	}
@@ -187,7 +183,7 @@ func TestNormalizeTemplateRejectsInvalidScriptEntries(t *testing.T) {
 		{"namespaced basename", "scripts/scribe:x"},
 		{"comma expression", "a,b"},
 		{"boolean expression", "default and safe"},
-		{"NSE glob", "http-*"},
+		{"double dots in NSE name", "http..foo"},
 		{"punctuation starts NSE name", "-foo"},
 		{"overlong NSE name", strings.Repeat("a", 129)},
 		{"invalid path basename", "scripts/a,b.NSE"},

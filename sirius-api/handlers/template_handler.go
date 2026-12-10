@@ -15,7 +15,7 @@ import (
 )
 
 var templateIDPattern = regexp.MustCompile("^[A-Za-z0-9._:-]{1,128}$")
-var nseScriptNamePattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+var nseScriptNamePattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._+*-]{0,127}$")
 var scribeModuleIDPattern = regexp.MustCompile("^[a-z0-9][a-z0-9._-]{0,127}$")
 
 // Template represents a scan configuration template
@@ -89,7 +89,7 @@ func canonicalizeEnabledScriptRef(value string) (string, error) {
 	if strings.HasSuffix(strings.ToLower(name), ".nse") {
 		return "", fmt.Errorf("invalid NSE script entry %q", value)
 	}
-	if !nseScriptNamePattern.MatchString(name) {
+	if !nseScriptNamePattern.MatchString(name) || strings.Contains(name, "..") {
 		return "", fmt.Errorf("invalid NSE script entry %q", value)
 	}
 	return name, nil
@@ -142,11 +142,14 @@ func normalizeEnabledScriptRefs(values []string, onInvalid func(error)) ([]strin
 }
 
 func normalizeTemplate(template *Template) error {
-	enabledScripts, err := normalizeTemplateEnabledScripts(template.EnabledScripts)
-	if err != nil {
-		return err
+	var invalidEntries []string
+	template.EnabledScripts, _ = normalizeEnabledScriptRefs(template.EnabledScripts, func(err error) {
+		invalidEntries = append(invalidEntries, err.Error())
+	})
+	if len(invalidEntries) > 0 {
+		slog.Warn("Skipped invalid enabled scripts while saving template (fail-open)",
+			"template_id", template.ID, "errors", invalidEntries)
 	}
-	template.EnabledScripts = enabledScripts
 	return nil
 }
 
@@ -496,9 +499,6 @@ func validateTemplate(template *Template) error {
 	}
 	if template.Name == "" {
 		return fmt.Errorf("template name is required")
-	}
-	if len(template.EnabledScripts) == 0 {
-		return fmt.Errorf("template must have at least one enabled script")
 	}
 	if len(template.ScanOptions.ScanTypes) == 0 {
 		return fmt.Errorf("template must have at least one scan type")

@@ -64,6 +64,7 @@ This document provides a complete index of all documentation files in the Sirius
 - [ARCHITECTURE.nse-repository-management.md](dev/architecture/ARCHITECTURE.nse-repository-management.md) - NSE repository management architecture
 - [README.docker-architecture.md](dev/architecture/README.docker-architecture.md) - Comprehensive Docker setup and container architecture
 - [README.engine-component-pinning.md](dev/architecture/README.engine-component-pinning.md) - Authoritative model for pinning engine submodules and CI build-arg overrides
+- [README.module-channel.md](dev/architecture/README.module-channel.md) - Runtime module update channel (NSE, Scribe, agent templates) architecture and operator runbook
 
 ## Application Documentation
 

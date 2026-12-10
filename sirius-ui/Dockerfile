@@ -53,14 +53,6 @@ RUN sed -i 's/bunx prisma generate/npx prisma generate/g' package.json && \
     sed -i 's/bun next/npx next/g' package.json && \
     sed -i 's/bun run/npm run/g' package.json
 
-# Clone sirius-nse repository for NSE scripts (needed by scanner profile management)
-ARG SIRIUS_NSE_COMMIT_SHA=main
-RUN mkdir -p /sirius-nse && \
-    git clone https://github.com/SiriusScan/sirius-nse.git /sirius-nse && \
-    cd /sirius-nse && \
-    git checkout ${SIRIUS_NSE_COMMIT_SHA} && \
-    echo "Cloned sirius-nse ($(git rev-parse --short HEAD))"
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Development stage
 # ─────────────────────────────────────────────────────────────────────────────

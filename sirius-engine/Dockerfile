@@ -174,9 +174,9 @@ RUN sed -i "s|deb.debian.org/debian-security|archive.debian.org/debian-security|
 #
 # Audit doc: documentation/dev-notes/SHA-AUDIT-2026-04.md
 ARG GO_API_COMMIT_SHA=18f26a4cacb098975791be91d13f2a88eca546b1
-ARG APP_SCANNER_COMMIT_SHA=f8dc73f16a62e4d218521cdec4aabecfeb70bd5a
+ARG APP_SCANNER_COMMIT_SHA=6bc0ead79d6e126711182541f02779c3648d5bf4
 ARG APP_TERMINAL_COMMIT_SHA=55d76dc405e6c2d49ae39222705d5fa24a4343c0
-ARG SIRIUS_NSE_COMMIT_SHA=a58e8c5330b49bd8f4e93c27e340c43c1fa89fa9
+ARG SIRIUS_NSE_COMMIT_SHA=c7353f8afc52f6ccca58a05a1e930f610a07075a
 ARG APP_AGENT_COMMIT_SHA=34d8dee3abb733f9b9b291867c13d2bbe12a6a90
 
 WORKDIR /repos
@@ -217,9 +217,9 @@ RUN git clone https://github.com/SiriusScan/app-agent.git && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o agent cmd/agent/main.go && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o server cmd/server/main.go
 
-# Clone sirius-nse (Nmap script library, no compilation needed)
-RUN git clone https://github.com/SiriusScan/sirius-nse.git && \
-    cd sirius-nse && \
+# Clone sirius-scripts (Nmap script library, no compilation needed)
+RUN git clone https://github.com/SiriusScan/sirius-scripts.git && \
+    cd sirius-scripts && \
     git checkout ${SIRIUS_NSE_COMMIT_SHA}
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -266,7 +266,7 @@ ENV PATH="/root/go/bin:${PATH}"
 RUN mkdir -p /opt/sirius/nse && chmod -R 755 /opt/sirius
 
 # Create application directories
-RUN mkdir -p /app-scanner /app-terminal /app-agent /go-api /sirius-nse /system-monitor /app-administrator
+RUN mkdir -p /app-scanner /app-terminal /app-agent /go-api /sirius-scripts /system-monitor /app-administrator
 
 COPY --from=utility-go-binaries /usr/local/bin/system-monitor /system-monitor/system-monitor
 COPY --from=utility-go-binaries /usr/local/bin/administrator /app-administrator/administrator
@@ -277,14 +277,14 @@ COPY --from=builder /repos/app-scanner /app-scanner-src/
 COPY --from=builder /repos/app-terminal /app-terminal-src/
 COPY --from=builder /repos/app-agent /app-agent-src/
 COPY --from=builder /repos/go-api /go-api/
-COPY --from=builder /repos/sirius-nse /sirius-nse/
+COPY --from=builder /repos/sirius-scripts /sirius-scripts/
 
-# Ensure sirius-nse is readable
-RUN chmod -R 755 /sirius-nse
+# Ensure sirius-scripts is readable
+RUN chmod -R 755 /sirius-scripts
 
-# Remove default Nmap scripts and symlink to sirius-nse
+# Remove default Nmap scripts and symlink to sirius-scripts
 RUN rm -rf /usr/local/share/nmap/scripts && \
-    ln -sf /sirius-nse/scripts /usr/local/share/nmap/scripts
+    ln -sf /sirius-scripts/nse /usr/local/share/nmap/scripts
 
 # Copy startup scripts. Per-service .air.toml lives inside each minor-
 # project (app-agent, app-terminal, app-scanner) and is consumed via the
@@ -315,7 +315,7 @@ WORKDIR /engine
 RUN mkdir -p /opt/sirius/nse && chmod -R 755 /opt/sirius
 
 # Create application directories
-RUN mkdir -p /app-scanner /app-terminal /app-agent /go-api /sirius-nse /system-monitor /app-administrator
+RUN mkdir -p /app-scanner /app-terminal /app-agent /go-api /sirius-scripts /system-monitor /app-administrator
 
 COPY --from=utility-go-binaries /usr/local/bin/system-monitor /system-monitor/system-monitor
 COPY --from=utility-go-binaries /usr/local/bin/administrator /app-administrator/administrator
@@ -330,14 +330,14 @@ COPY --from=builder /repos/app-agent/agent /app-agent/
 COPY --from=builder /repos/app-agent/server /app-agent/
 COPY --from=builder /repos/app-agent /app-agent-src/
 COPY --from=builder /repos/go-api /go-api/
-COPY --from=builder /repos/sirius-nse /sirius-nse/
+COPY --from=builder /repos/sirius-scripts /sirius-scripts/
 
-# Ensure sirius-nse is readable
-RUN chmod -R 755 /sirius-nse
+# Ensure sirius-scripts is readable
+RUN chmod -R 755 /sirius-scripts
 
-# Remove default Nmap scripts and symlink to sirius-nse
+# Remove default Nmap scripts and symlink to sirius-scripts
 RUN rm -rf /usr/local/share/nmap/scripts && \
-    ln -sf /sirius-nse/scripts /usr/local/share/nmap/scripts
+    ln -sf /sirius-scripts/nse /usr/local/share/nmap/scripts
 
 # Enforce runtime startup contract
 RUN command -v bash    >/dev/null && \
@@ -366,7 +366,7 @@ RUN groupadd -r sirius && useradd -r -g sirius sirius
 # Change ownership for non-root execution
 RUN chown -R sirius:sirius \
     /engine /app-scanner /app-terminal /app-agent /go-api \
-    /sirius-nse /opt/sirius /system-monitor /app-administrator
+    /sirius-scripts /opt/sirius /system-monitor /app-administrator
 
 USER sirius
 

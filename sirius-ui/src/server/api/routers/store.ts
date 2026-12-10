@@ -134,18 +134,18 @@ export type Repository = z.infer<typeof RepositorySchema>;
 // Default repository to use if none exists
 const DEFAULT_REPOSITORIES = [
   {
-    name: "sirius-nse",
-    url: "https://github.com/SiriusScan/sirius-nse.git",
+    name: "sirius-scripts",
+    url: "https://github.com/SiriusScan/sirius-scripts.git",
   },
 ];
 
 export const storeRouter = createTRPCRouter({
-  // Initialize NSE scripts from the sirius-nse repository
+  // Initialize NSE scripts from the sirius-scripts repository
   // Read NSE scripts status from ValKey (populated by scanner at startup)
   initializeNseScripts: protectedProcedure.mutation(async () => {
     try {
       // ✅ CORRECT: Read from ValKey (scanner populates this at startup)
-      // The scanner manages the sirius-nse repository and syncs to ValKey
+      // The scanner manages the sirius-scripts repository and syncs to ValKey
       const manifestData = await valkey.get(NSE_MANIFEST_KEY);
 
       if (!manifestData) {

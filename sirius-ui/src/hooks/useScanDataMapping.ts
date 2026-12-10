@@ -7,11 +7,7 @@ import {
 } from "~/types/scanTypes";
 import type { VulnerabilitySummary } from "~/types/scanTypes";
 import type { HostEntry } from "~/types/scanTypes";
-import {
-  normalizeSeverity,
-  severityToRiskScore,
-  riskScoreToSeverity,
-} from "~/utils/riskScoreCalculator";
+import { mapVulnerabilitySummaryToTableData } from "~/utils/scanDataMapping";
 
 /**
  * Maps raw scan results (hosts + vulnerabilities from useScanResults) into
@@ -37,39 +33,7 @@ export function useScanDataMapping(
 
     // Map vulnerabilities into table data using centralized utilities
     const mappedVulnerabilities = vulnerabilities.map(
-      (vuln: VulnerabilitySummary & { count?: number }) => {
-        let cvssScore = 0;
-        if (typeof vuln.cvss_score === "number" && vuln.cvss_score > 0) {
-          cvssScore = vuln.cvss_score;
-        } else if (
-          typeof vuln.risk_score === "number" &&
-          vuln.risk_score > 0
-        ) {
-          cvssScore = vuln.risk_score;
-        } else {
-          cvssScore = severityToRiskScore(normalizeSeverity(vuln.severity));
-        }
-
-        const hostCount =
-          typeof vuln.count === "number" ? vuln.count : 1;
-
-        const derivedSeverity =
-          cvssScore > 0
-            ? riskScoreToSeverity(cvssScore)
-            : normalizeSeverity(vuln.severity);
-
-        return {
-          cve: vuln.title || vuln.id || "Unknown",
-          cvss: cvssScore,
-          description: vuln.description || "No description available",
-          published: "",
-          severity: derivedSeverity,
-          count: hostCount,
-          scan_source: vuln.scan_source,
-          agent_id: vuln.agent_id,
-          host_id: vuln.host_id,
-        } satisfies VulnerabilityTableData;
-      }
+      mapVulnerabilitySummaryToTableData,
     );
 
     // Build per-host vulnerability count and max CVSS using host_id

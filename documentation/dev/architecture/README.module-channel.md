@@ -148,6 +148,7 @@ Each entry in `scribe/manifest.json` declares:
 - `title`, `cve`, `severity`: finding metadata
 - `capabilities`: explicit list of permitted target-communication primitives (`http.get`, `http.head`, `tcp.exchange`)
 - `enabled_by_default`: boolean; when `true`, the module runs in all built-in scan profiles
+- `review` (optional): `{"path": "<dotted path into the module's result data>", "min": <number>}`; tells the scanner when a result with verdict `"unknown"` should be surfaced as a patch review candidate (see **How Results Surface**)
 
 #### Agent Template Repository (`SiriusScan/sirius-agent-modules`)
 
@@ -203,7 +204,16 @@ Leaving any variable unset preserves the defaults above.
 
 - **NSE findings**: reported through the standard Nmap/NSE pipeline. Negated verdicts (checks explicitly reporting a target as not vulnerable) are no longer persisted as confirmed vulnerabilities.
 - **Scribe findings**: stored under source `scribe`, preserving attribution alongside `nmap` and agent sources.
-- **Patch review candidates**: when a Scribe module returns verdict `"unknown"` with `data.patch_review_candidate=true` (for example, an unpatched version cannot be distinguished from a backported vendor fix over the network alone), `app-scanner` stores a single informational `"patch review candidate"` record rather than a confirmed vulnerability or silent omission.
+- **Result mapping**: for each module run on a target, `app-scanner` stores:
+
+  | Module result | Stored record |
+  | --- | --- |
+  | One or more `findings` | One record per finding. The id is the finding id when it is a CVE id, otherwise `SCRIBE-<MODULE-ID>-<FINDING-ID>`. |
+  | Verdict `"vulnerable"`, no findings | One record built from the manifest entry. The id is the first `cve` in the manifest entry, otherwise `SCRIBE-<MODULE-ID>`; severity comes from the manifest. |
+  | Verdict `"unknown"`, no findings, flagged as a review candidate | One informational record with id `SIRIUS-REVIEW-<CVE>`, risk 0 and tag `patch-review`. |
+  | Anything else (`"not_vulnerable"`, skipped, error, timeout) | Nothing. A module error never fails the scan. |
+
+- **Patch review candidates**: some conditions cannot be confirmed over the network alone (for example, an unpatched build cannot be told apart from a backported vendor fix). A module result with verdict `"unknown"` is surfaced as a single informational `"patch review candidate"` record, rather than a confirmed vulnerability or a silent omission, when either the module sets `data.patch_review_candidate=true`, or the manifest entry has a `review` rule and the value at `review.path` in the module's result data is a number at or above `review.min` (with no `min`, the value must be `true`). The manifest rule lets the threshold be tuned in the module repository without changing the module or the scanner.
 
 ### Failure Behaviour
 
@@ -234,7 +244,7 @@ A: No. `sirius-engine` ships with a full Git checkout at `/sirius-nse` owned by 
 A: On container recreate, `/sirius-nse` starts from the image-baked `SIRIUS_NSE_COMMIT_SHA` baseline and immediately fetches `NSE_REPO_REF` on startup (when `NSE_AUTO_UPDATE=true`).
 
 **Q: Why did a Scribe check produce a "patch review candidate" record instead of a confirmed vulnerability?**
-A: The module returned verdict `"unknown"` with `data.patch_review_candidate=true`, indicating the target matched exposure indicators that require local patch verification rather than a definitive remote confirmation.
+A: The module returned verdict `"unknown"` and flagged the target as a review candidate (through `data.patch_review_candidate=true` or the `review` rule in its manifest entry): the target matched exposure indicators that need local patch verification rather than a definitive remote confirmation.
 
 ### Command Reference
 
@@ -285,7 +295,7 @@ docker compose logs -f sirius-engine | grep -Ei 'nse|scribe|sync_modules|templat
 
 - **Key Concepts**: Two-layer updates (image `:latest` pulls + runtime module channel); three module types (NSE scripts, embedded Scribe Lua modules, agent templates); `SIRIUS_NSE_COMMIT_SHA` as offline/fallback baseline; `defaults.json` and `scribe/manifest.json` `enabled_by_default` auto-enrollment into built-in profiles.
 - **Technical Context**: Scribe is embedded in `app-scanner` as a Go module (`github.com/SiriusScan/scribe`), sandboxed without `io`/`os` and gated by capabilities (`http.get`, `http.head`, `tcp.exchange`). On-demand sync uses RabbitMQ `scan_control` `{"action":"sync_modules"}`.
-- **Edge Cases**: Air-gapped installs (`NSE_AUTO_UPDATE=false`, `AGENT_TEMPLATE_AUTO_SYNC=false`); offline fetch failures retain current local modules; Scribe `"unknown"` + `data.patch_review_candidate=true` records one informational `"patch review candidate"`.
+- **Edge Cases**: Air-gapped installs (`NSE_AUTO_UPDATE=false`, `AGENT_TEMPLATE_AUTO_SYNC=false`); offline fetch failures retain current local modules; Scribe `"unknown"` + review candidate (`data.patch_review_candidate=true` or the manifest `review` rule) records one informational `"patch review candidate"`.
 - **Integration Points**: `docker-compose.yaml`, `docker-compose.prod.yaml`, `docker-stack.swarm.yaml`, `.env.production.example`, `sirius-engine/Dockerfile`, Valkey catalog, RabbitMQ `scan_control`.
 
 ---

@@ -15,7 +15,18 @@ const SOURCE_COLOR_FAMILIES: Record<string, string> = {
   naabu: "cyan",
   agent: "green",
   manual: "purple",
+  scribe: "indigo",
 };
+
+/** Display labels for sources whose raw name is not a good label. */
+const SOURCE_LABELS: Record<string, string> = {
+  scribe: "Scribe",
+};
+
+/** Resolve a source name to its display label (the raw name by default). */
+export function getSourceLabel(source: string): string {
+  return SOURCE_LABELS[source.toLowerCase()] ?? source;
+}
 
 /** Resolve a source name to its Tailwind color family, defaulting to "gray". */
 export function getSourceColorFamily(source: string): string {
@@ -94,7 +105,7 @@ export const SourceBadge: React.FC<SourceBadgeProps> = ({
         className,
       )}
     >
-      {source}
+      {getSourceLabel(source)}
     </span>
   );
 };

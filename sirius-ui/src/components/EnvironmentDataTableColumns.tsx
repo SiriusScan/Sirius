@@ -226,13 +226,12 @@ const VulnerabilityCount = ({ count }: { count: number }) => {
 };
 
 // getRiskLevel — uses centralized util, extracts maxCvss from host vulnerabilities
-import { getRiskLevel as getRiskLevelUtil } from "~/utils/riskScoreCalculator";
+import {
+  getHostMaxCvss,
+  getRiskLevel as getRiskLevelUtil,
+} from "~/utils/riskScoreCalculator";
 const getRiskLevel = (host: EnvironmentTableData): string => {
-  const maxScore =
-    host.vulnerabilities && host.vulnerabilities.length > 0
-      ? host.vulnerabilities.reduce((max, v) => Math.max(max, v.riskScore || 0), 0)
-      : undefined;
-  return getRiskLevelUtil(maxScore, host.vulnerabilityCount || 0);
+  return getRiskLevelUtil(getHostMaxCvss(host), host.vulnerabilityCount || 0);
 };
 
 // Severity indicator dot — shows the host's highest severity

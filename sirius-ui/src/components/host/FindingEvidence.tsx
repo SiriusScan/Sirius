@@ -1,5 +1,82 @@
 import { SourceBadge } from "~/components/shared/SourceBadge";
+import { shortSha, type ScribeFindingDetails } from "~/utils/scribeModules";
 import type { DeduplicatedVulnerability, HostFindingSnapshot } from "./types";
+
+export function NeedsReviewChip() {
+  return (
+    <span
+      className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300"
+      title="Patch-review candidate: the module could not confirm this finding"
+    >
+      Needs review
+    </span>
+  );
+}
+
+function ScribeDetails({ scribe }: { scribe: ScribeFindingDetails }) {
+  return (
+    <>
+      {scribe.needsReview && (
+        <div>
+          <NeedsReviewChip />
+        </div>
+      )}
+      {scribe.moduleId && (
+        <div>
+          <dt className="text-gray-400">Scribe module</dt>
+          <dd>
+            <code>{scribe.moduleId}</code>
+            {scribe.moduleSha256 && (
+              <code className="ml-2 text-gray-400" title={scribe.moduleSha256}>
+                {shortSha(scribe.moduleSha256, 12)}
+              </code>
+            )}
+          </dd>
+        </div>
+      )}
+      {scribe.verdict && (
+        <div>
+          <dt className="text-gray-400">Verdict</dt>
+          <dd className="capitalize">{scribe.verdict}</dd>
+        </div>
+      )}
+      {scribe.relatedCve && (
+        <div>
+          <dt className="text-gray-400">Related CVE</dt>
+          <dd>
+            {scribe.relatedCveUrl ? (
+              <a
+                href={scribe.relatedCveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-violet-300 underline hover:text-violet-200"
+              >
+                {scribe.relatedCve}
+              </a>
+            ) : (
+              scribe.relatedCve
+            )}
+          </dd>
+        </div>
+      )}
+      {scribe.data.length > 0 && (
+        <div>
+          <dt className="text-gray-400">Module data</dt>
+          <dd>
+            <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded bg-gray-950/40 p-2 font-mono">
+              {scribe.data.map(({ key, value }) => (
+                <div key={key} className="contents">
+                  <dt className="text-gray-400">{key}</dt>
+                  <dd className="whitespace-pre-wrap break-all">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </dd>
+        </div>
+      )}
+    </>
+  );
+}
 
 function ObservationTime({ value }: { value?: string }) {
   return value ? (
@@ -23,6 +100,7 @@ function RecordedSnapshot({ snapshot }: { snapshot?: HostFindingSnapshot }) {
         <p className="whitespace-pre-wrap break-words">{snapshot.description}</p>
       )}
       <dl className="space-y-2">
+        {snapshot.scribe && <ScribeDetails scribe={snapshot.scribe} />}
         {snapshot.severity && (
           <div>
             <dt className="text-gray-400">Reported severity</dt>
@@ -69,6 +147,9 @@ function RecordedSnapshot({ snapshot }: { snapshot?: HostFindingSnapshot }) {
 
 export function FindingEvidence({ finding }: { finding: DeduplicatedVulnerability }) {
   const count = finding.observations.length;
+  const needsReview = finding.observations.some(
+    (observation) => observation.snapshot?.scribe?.needsReview,
+  );
   return (
     <details className="min-w-48" onClick={(event) => event.stopPropagation()}>
       <summary className="cursor-pointer text-xs font-medium text-violet-300 hover:text-violet-200">
@@ -78,6 +159,7 @@ export function FindingEvidence({ finding }: { finding: DeduplicatedVulnerabilit
             <SourceBadge key={source} source={source} />
           ))}
           {finding.sources.length === 0 && <span className="text-gray-400">Unknown source</span>}
+          {needsReview && <NeedsReviewChip />}
         </span>
       </summary>
       <ul className="mt-2 space-y-2">

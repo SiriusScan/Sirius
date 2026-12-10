@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { partitionScriptRefs } from "~/utils/nseScriptIds";
 import { api } from "~/utils/api";
 import {
   Select,
@@ -134,7 +135,7 @@ function classifyProfile(profile: {
   const agentEnabled = profile.scan_options?.agent_scan?.enabled === true;
   const scanTypes = profile.scan_options?.scan_types ?? [];
   const hasNetworkTypes = scanTypes.length > 0;
-  const scriptCount = profile.enabled_scripts?.length ?? 0;
+  const scriptCount = partitionScriptRefs(profile.enabled_scripts).nse.length;
   const isAggressive = profile.scan_options?.aggressive === true;
 
   // ── Pass 1: ID / name-based identification ──────────────────────

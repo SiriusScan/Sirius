@@ -10,6 +10,7 @@ import {
 import { Plus, Eye, Edit, Trash2, FileCode, Globe } from "lucide-react";
 import type { NmapScript } from "./mockScriptsData";
 import { cn } from "~/components/lib/utils";
+import { ModuleTypeBadge } from "./ScribeModuleLibrary";
 
 interface ScriptLibraryProps {
   scripts: NmapScript[];
@@ -220,6 +221,7 @@ const ScriptCard: React.FC<ScriptCardProps> = ({
                 <h4 className="truncate text-base font-semibold text-white">
                   {script.name}
                 </h4>
+                <ModuleTypeBadge type="nse" />
                 {script.protocol && script.protocol !== "*" && (
                   <Badge className={cn("text-xs", protocolClass)}>
                     {script.protocol}
@@ -304,6 +306,7 @@ const ScriptCard: React.FC<ScriptCardProps> = ({
               <h4 className="line-clamp-1 flex-1 text-base font-semibold text-white">
                 {script.name}
               </h4>
+              <ModuleTypeBadge type="nse" className="flex-shrink-0" />
             </div>
             {script.protocol && script.protocol !== "*" && (
               <Badge className={cn("flex-shrink-0 text-xs", protocolClass)}>

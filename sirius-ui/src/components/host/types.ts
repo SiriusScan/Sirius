@@ -6,6 +6,7 @@
  */
 
 import type { VulnerabilityWithSource as SourceRow } from "~/server/api/routers/host";
+import type { ScribeFindingDetails } from "~/utils/scribeModules";
 
 // Re-export upstream types consumers may need
 export type {
@@ -54,9 +55,12 @@ export type VulnerabilityWithSource = SourceRow & {
     description?: string;
     severity?: string;
     remediation?: string;
+    tags?: unknown;
     metadata?: {
       evidence?: unknown;
       references?: unknown;
+      /** Scribe engine fields (engine, module_id, verdict, review, data, ...). */
+      [key: string]: unknown;
     } | null;
   } | null;
 };
@@ -68,6 +72,8 @@ export interface HostFindingSnapshot {
   remediation?: string;
   evidence: { label: string; text: string }[];
   references: string[];
+  /** Present only for findings produced by the Scribe engine. */
+  scribe?: ScribeFindingDetails;
 }
 
 export interface HostFindingObservation {

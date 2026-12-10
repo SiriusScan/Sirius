@@ -2,7 +2,12 @@ import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import type { AgentScanConfig } from "~/types/scanTypes";
 import { API_BASE_URL, apiFetch } from "~/server/api/shared/apiClient";
-import { readApiJson, requireApiOk } from "~/server/api/shared/apiErrors";
+import {
+  readApiJson,
+  requireApiOk,
+  requireApiOkWithDetail,
+} from "~/server/api/shared/apiErrors";
+import { encodePathSegment } from "~/server/api/shared/pathSegment";
 
 // Agent scan config interface - duplicates AgentScanConfig from scanTypes.ts
 // Kept for Zod schema compatibility, but uses canonical type for actual data
@@ -79,8 +84,9 @@ export const templatesRouter = createTRPCRouter({
   getTemplate: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "template id");
       try {
-        const response = await apiFetch(`${API_BASE_URL}/templates/${input.id}`);
+        const response = await apiFetch(`${API_BASE_URL}/templates/${idSegment}`);
 
         if (response.status === 404) {
           return null;
@@ -105,7 +111,7 @@ export const templatesRouter = createTRPCRouter({
           body: JSON.stringify(input),
         });
 
-        requireApiOk(response, "Failed to create template");
+        await requireApiOkWithDetail(response, "Failed to create template");
 
         const template = (await readApiJson(response)) as Template;
         return template;
@@ -119,13 +125,14 @@ export const templatesRouter = createTRPCRouter({
   updateTemplate: protectedProcedure
     .input(templateSchema.partial().extend({ id: z.string() }))
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "template id");
       try {
-        const response = await apiFetch(`${API_BASE_URL}/templates/${input.id}`, {
+        const response = await apiFetch(`${API_BASE_URL}/templates/${idSegment}`, {
           method: "PUT",
           body: JSON.stringify(input),
         });
 
-        requireApiOk(response, "Failed to update template");
+        await requireApiOkWithDetail(response, "Failed to update template");
 
         const template = (await readApiJson(response)) as Template;
         return template;
@@ -139,12 +146,13 @@ export const templatesRouter = createTRPCRouter({
   deleteTemplate: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "template id");
       try {
-        const response = await apiFetch(`${API_BASE_URL}/templates/${input.id}`, {
+        const response = await apiFetch(`${API_BASE_URL}/templates/${idSegment}`, {
           method: "DELETE",
         });
 
-        requireApiOk(response, "Failed to delete template");
+        await requireApiOkWithDetail(response, "Failed to delete template");
 
         return { success: true };
       } catch (error) {

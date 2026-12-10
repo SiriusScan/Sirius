@@ -1,4 +1,5 @@
 import { riskScoreToSeverity } from "~/utils/riskScoreCalculator";
+import { readScribeFindingDetails } from "~/utils/scribeModules";
 import type {
   DeduplicatedVulnerability,
   HostFindingObservation,
@@ -89,9 +90,12 @@ function readSnapshotReferences(value: unknown): string[] {
 
 function readSnapshot(
   finding: VulnerabilityWithSource["finding"],
+  source?: string,
 ): HostFindingSnapshot | undefined {
   if (!finding) return undefined;
+  const scribe = readScribeFindingDetails(source, finding);
   return {
+    ...(scribe ? { scribe } : {}),
     title: readText(finding.title),
     description: readText(finding.description),
     severity: readText(finding.severity),
@@ -135,7 +139,7 @@ export function normalizeHostFindings(
           : undefined,
       serviceInfo: row.service_info?.trim() || undefined,
       notes: row.notes?.trim() || undefined,
-      snapshot: readSnapshot(row.finding),
+      snapshot: readSnapshot(row.finding, source),
     };
 
     const bySource = findings.get(id) ?? new Map<string, Observation>();

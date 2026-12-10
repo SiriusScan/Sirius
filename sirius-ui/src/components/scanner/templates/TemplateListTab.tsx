@@ -11,7 +11,7 @@ import {
 } from "~/components/lib/ui/dialog";
 import { Edit, Trash2, Plus } from "lucide-react";
 import { api } from "~/utils/api";
-import { summarizeScriptRefs } from "~/utils/nseScriptIds";
+import { summarizeScribeRefs, summarizeScriptRefs } from "~/utils/nseScriptIds";
 
 interface TemplateListTabProps {
   onEdit: (templateId: string) => void;
@@ -29,6 +29,8 @@ const TemplateListTab: React.FC<TemplateListTabProps> = ({
   const { data: templates, isLoading } = api.templates.getTemplates.useQuery();
   const { data: scripts } = api.store.getNseScripts.useQuery();
   const availableScriptIds = new Set((scripts ?? []).map((script) => script.id));
+  const { data: scribeCatalog } = api.store.getScribeModules.useQuery();
+  const scribeModules = scribeCatalog?.modules ?? [];
 
   const deleteMutation = api.templates.deleteTemplate.useMutation({
     onSuccess: () => {
@@ -59,7 +61,7 @@ const TemplateListTab: React.FC<TemplateListTabProps> = ({
         <div>
           <h4 className="text-md font-medium text-white">Scan Profiles</h4>
           <p className="text-xs text-gray-400">
-            Manage reusable scan configurations with custom NSE scripts
+            Manage reusable scan configurations with NSE scripts and Scribe modules
           </p>
         </div>
         <Button
@@ -76,7 +78,7 @@ const TemplateListTab: React.FC<TemplateListTabProps> = ({
             <tr>
               <th className="px-4 py-2 text-left">Profile Name</th>
               <th className="px-4 py-2 text-left">Description</th>
-              <th className="px-4 py-2 text-left">NSE Scripts</th>
+              <th className="px-4 py-2 text-left">Modules</th>
               <th className="px-4 py-2 text-left">Type</th>
               <th className="px-4 py-2 text-right">Actions</th>
             </tr>
@@ -87,6 +89,12 @@ const TemplateListTab: React.FC<TemplateListTabProps> = ({
                 const isSystem = template.type === "system";
                 const { linkedScriptCount, missingScriptRefs, hasWildcard } =
                   summarizeScriptRefs(template.enabled_scripts, availableScriptIds);
+                const scribe = summarizeScribeRefs(
+                  template.enabled_scripts,
+                  scribeModules,
+                  template.type,
+                  template.scan_options?.scan_types
+                );
 
                 return (
                   <tr
@@ -113,6 +121,27 @@ const TemplateListTab: React.FC<TemplateListTabProps> = ({
                       {missingScriptRefs > 0 && (
                         <span className="ml-2 text-xs text-yellow-400">
                           +{missingScriptRefs} missing
+                        </span>
+                      )}
+                      {(scribe.selectedCount > 0 || scribe.missingCount > 0) && (
+                        <Badge
+                          variant="outline"
+                          className="ml-2 bg-indigo-800/20 text-indigo-200"
+                        >
+                          {scribe.selectedCount} Scribe
+                        </Badge>
+                      )}
+                      {scribe.missingCount > 0 && (
+                        <span className="ml-2 text-xs text-yellow-400">
+                          +{scribe.missingCount} missing
+                        </span>
+                      )}
+                      {scribe.defaultsApply && scribe.defaultCount > 0 && (
+                        <span
+                          className="ml-2 text-xs text-green-300"
+                          title="Default Scribe modules run automatically with this profile"
+                        >
+                          + {scribe.defaultCount} default Scribe
                         </span>
                       )}
                     </td>

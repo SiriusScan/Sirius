@@ -30,7 +30,7 @@ case "${SUBMODULE}" in
   SiriusScan/go-api|go-api) REPO_SHORT="go-api" ;;
   SiriusScan/app-scanner|app-scanner) REPO_SHORT="app-scanner" ;;
   SiriusScan/app-terminal|app-terminal) REPO_SHORT="app-terminal"; PIN_ENV="APP_TERMINAL_COMMIT_SHA" ;;
-  SiriusScan/sirius-nse|sirius-nse) REPO_SHORT="sirius-nse"; PIN_ENV="SIRIUS_NSE_COMMIT_SHA" ;;
+  SiriusScan/sirius-scripts|sirius-scripts) REPO_SHORT="sirius-scripts"; PIN_ENV="SIRIUS_NSE_COMMIT_SHA" ;;
   SiriusScan/app-agent|app-agent) REPO_SHORT="app-agent"; PIN_ENV="APP_AGENT_COMMIT_SHA" ;;
   SiriusScan/app-system-monitor|app-system-monitor) REPO_SHORT="app-system-monitor"; PIN_ENV="APP_SYSTEM_MONITOR_COMMIT_SHA" ;;
   SiriusScan/app-administrator|app-administrator) REPO_SHORT="app-administrator"; PIN_ENV="APP_ADMINISTRATOR_COMMIT_SHA" ;;
@@ -88,7 +88,7 @@ if [ "${EMIT_CHANGES}" = "1" ]; then
       echo "sirius_api_changes=true" >> "${GITHUB_OUTPUT}"
       echo "sirius_engine_changes=true" >> "${GITHUB_OUTPUT}"
       ;;
-    app-terminal|sirius-nse|app-agent)
+    app-terminal|sirius-scripts|app-agent)
       echo "sirius_engine_changes=true" >> "${GITHUB_OUTPUT}"
       ;;
     *)

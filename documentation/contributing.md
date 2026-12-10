@@ -88,7 +88,7 @@ git clone https://github.com/SiriusScan/go-api.git          # REST API backend
 git clone https://github.com/SiriusScan/app-scanner.git    # Scanning engine
 git clone https://github.com/SiriusScan/app-terminal.git   # Terminal service
 git clone https://github.com/SiriusScan/app-agent.git      # Remote agents
-git clone https://github.com/SiriusScan/sirius-nse.git     # Legacy NSE catalog for scanner development
+git clone https://github.com/SiriusScan/sirius-scripts.git     # Community scan catalog for scanner development
 git clone https://github.com/SiriusScan/app-system-monitor.git  # System monitor
 git clone https://github.com/SiriusScan/app-administrator.git   # Administrator service
 
@@ -416,7 +416,7 @@ We welcome contributions in:
 - [app-scanner](https://github.com/SiriusScan/app-scanner) - Scanning engine
 - [app-terminal](https://github.com/SiriusScan/app-terminal) - Terminal service
 - [app-agent](https://github.com/SiriusScan/app-agent) - Remote agents
-- [sirius-nse](https://github.com/SiriusScan/sirius-nse) - Legacy NSE catalog used by the scanner
+- [sirius-scripts](https://github.com/SiriusScan/sirius-scripts) - Community scan catalog used by the scanner
 - [app-system-monitor](https://github.com/SiriusScan/app-system-monitor) - System monitor
 - [app-administrator](https://github.com/SiriusScan/app-administrator) - Admin service
 

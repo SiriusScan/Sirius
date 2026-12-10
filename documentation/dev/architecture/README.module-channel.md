@@ -198,6 +198,8 @@ Leaving any variable unset preserves the defaults above.
 
 - **NSE**: `defaults.json` in `sirius-nse` specifies script IDs that `app-scanner` merges into every built-in scan profile (such as `high-risk`) in addition to the profile's own scripts.
 - **Scribe**: every module in `scribe/manifest.json` with `enabled_by_default: true` automatically executes in built-in profiles. Operators can also add specific Scribe modules to custom profiles using the `scribe:<id>` naming convention.
+- **Custom profiles**: a custom profile runs exactly the entries it lists. To have it also run the default-flagged NSE scripts and Scribe modules (including ones published later), add the reserved entry `sirius:defaults` (the **Include Sirius default modules** toggle in the profile editor) or use the wildcard `*`. Profiles without either entry do not pick up newly published default modules.
+- **Entry validation**: each entry is `*`, `sirius:defaults`, `scribe:<id>`, or a single NSE script name. Anything else (comma lists, boolean expressions, option-like strings) is rejected by the API on save and dropped with a warning by the scanner.
 - **Resilience**: unknown script names referenced by a profile are logged and skipped instead of failing the scan.
 
 ### How Results Surface

@@ -169,20 +169,20 @@ export const ScribeModuleSelector: React.FC<ScribeModuleSelectorProps> = ({
       )}
 
       {invalid.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-red-500/40 bg-red-900/15 p-2 text-xs text-red-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-yellow-600/40 bg-yellow-900/15 p-2 text-xs text-yellow-200">
           <span className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 text-red-400" />
-            {invalid.length} invalid Scribe module reference{invalid.length !== 1 ? "s" : ""} must
-            be removed before saving ({invalid.slice(0, 5).join(", ")}
+            <AlertCircle className="h-4 w-4 text-yellow-400" />
+            {invalid.length} non-standard Scribe module reference{invalid.length !== 1 ? "s" : ""} may
+            be warned and skipped by the scanner ({invalid.slice(0, 5).join(", ")}
             {invalid.length > 5 ? ", …" : ""}).
           </span>
           <Button
             variant="outline"
             size="sm"
             onClick={() => onChange(selectedIds.filter((id) => isValidScribeModuleId(id)))}
-            className="border-red-500/50 text-red-200 hover:bg-red-900/30"
+            className="border-yellow-500/50 text-yellow-200 hover:bg-yellow-900/30"
           >
-            Remove invalid references
+            Remove non-standard references
           </Button>
         </div>
       )}

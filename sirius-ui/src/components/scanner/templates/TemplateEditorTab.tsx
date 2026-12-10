@@ -230,12 +230,13 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
 
   // What is persisted: keep the `*` wildcard instead of expanding it, so
   // wildcard profiles round-trip and keep running default Scribe modules.
-  // `sirius:defaults` follows the toggle when the engine supports it and is
-  // otherwise left as stored.
+  // Explicit script references are preserved even if not yet synced to ValKey.
   const enabledScriptRefs = useMemo(
     () =>
       buildEnabledScriptRefs({
-        nseRefs: hasWildcardSelection ? [ALL_NSE_SCRIPTS] : validSelectedScripts,
+        nseRefs: hasWildcardSelection
+          ? [ALL_NSE_SCRIPTS]
+          : canonicalizeScriptIds(selectedScripts),
         scribeIds: selectedScribeModules,
         includeDefaults,
         defaultsSupported,
@@ -246,8 +247,8 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       hasWildcardSelection,
       includeDefaults,
       selectedScribeModules,
+      selectedScripts,
       storedIncludesDefaults,
-      validSelectedScripts,
     ]
   );
 
@@ -255,13 +256,8 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     () => hasVulnerabilityScanType(scanTypes),
     [scanTypes]
   );
-  const requiresScriptsForVulnerabilityPhase =
+  const noScriptsForVulnerabilityPhase =
     vulnerabilityPhaseEnabled && enabledScriptRefs.length === 0;
-  const isDefaultsDependentSave =
-    !templateId ||
-    isSystemProfile ||
-    (!hasWildcardSelection && includeDefaults !== storedIncludesDefaults);
-  const defaultsSaveBlocked = Boolean(scribeError) && isDefaultsDependentSave;
 
   const createMutation = api.templates.createTemplate.useMutation({
     onSuccess: () => {
@@ -402,32 +398,24 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       return false;
     }
     if (missingScripts.length > 0) {
-      toast.error("Profile has unlinked scripts", {
-        description:
-          "Remove missing script references before saving this profile.",
+      toast.warning("Profile includes scripts not yet in the local catalog", {
+        description: "Saving anyway; the scanner will run available scripts and warn on missing ones.",
       });
-      return false;
     }
     if (invalidScribeModules.length > 0) {
-      toast.error("Profile has invalid Scribe module references", {
-        description:
-          "Remove invalid Scribe module references before saving this profile.",
+      toast.warning("Profile includes non-standard Scribe module references", {
+        description: "Saving anyway; the scanner will warn and skip unrecognized entries.",
       });
-      return false;
     }
-    if (requiresScriptsForVulnerabilityPhase) {
-      toast.error("Vulnerability scan requires scripts or modules", {
-        description:
-          "Select at least one NSE script, Scribe module, or enable Sirius default modules.",
+    if (noScriptsForVulnerabilityPhase) {
+      toast.warning("No explicit scripts or modules selected for Vulnerability phase", {
+        description: "Saving anyway; the scanner will run service detection (-sV).",
       });
-      return false;
     }
-    if (defaultsSaveBlocked) {
-      toast.error("Scribe module status unavailable", {
-        description:
-          "Retry loading Scribe modules before saving changes that depend on Sirius default modules.",
+    if (scribeError) {
+      toast.warning("Scribe module catalog could not be loaded", {
+        description: "Saving anyway with existing selections preserved.",
       });
-      return false;
     }
     return true;
   };
@@ -1236,10 +1224,9 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
               <h5 className="font-medium text-red-300">
                 Failed to Load Scribe Modules
               </h5>
-              <p className="mt-1 text-sm text-red-400">
-                Unable to read Scribe module status from ValKey.
-                {defaultsSaveBlocked &&
-                  " Saving profiles that depend on Sirius default modules is paused until module status can be verified."}
+              <p className="mt-1 text-sm text-yellow-300">
+                Unable to read Scribe module status from ValKey. You can still save
+                this profile and existing selections will be preserved.
               </p>
               <Button
                 size="sm"
@@ -1314,20 +1301,15 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
             </span>
           )}
           {invalidScribeModules.length > 0 && (
-            <span className="text-red-400">
-              {invalidScribeModules.length} invalid Scribe ref
-              {invalidScribeModules.length !== 1 ? "s" : ""}
+            <span className="text-yellow-400">
+              {invalidScribeModules.length} non-standard Scribe ref
+              {invalidScribeModules.length !== 1 ? "s" : ""} (warning)
             </span>
           )}
-          {requiresScriptsForVulnerabilityPhase && (
-            <span className="text-red-400">
-              Select at least one script, Scribe module, or Sirius defaults for
-              Vulnerability scans
-            </span>
-          )}
-          {defaultsSaveBlocked && (
-            <span className="text-red-400">
-              Retry loading Scribe modules before saving
+          {noScriptsForVulnerabilityPhase && (
+            <span className="text-yellow-400">
+              No scripts/modules selected — Vulnerability phase will run service
+              detection (-sV)
             </span>
           )}
         </div>
@@ -1346,12 +1328,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
               disabled={
                 !(existingTemplate?.name ?? name).trim() ||
                 scanTypes.length === 0 ||
-                requiresScriptsForVulnerabilityPhase ||
-                invalidScribeModules.length > 0 ||
-                defaultsSaveBlocked ||
-                isLoading ||
-                scriptsLoading ||
-                scribeLoading
+                isLoading
               }
             >
               <Save className="mr-2 h-4 w-4" />
@@ -1363,12 +1340,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
               disabled={
                 !name.trim() ||
                 scanTypes.length === 0 ||
-                requiresScriptsForVulnerabilityPhase ||
-                invalidScribeModules.length > 0 ||
-                defaultsSaveBlocked ||
-                isLoading ||
-                scriptsLoading ||
-                scribeLoading
+                isLoading
               }
             >
               <Save className="mr-2 h-4 w-4" />

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 var templateIDPattern = regexp.MustCompile("^[A-Za-z0-9._:-]{1,128}$")
+var nseScriptNamePattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._+*-]{0,127}$")
+var scribeModuleIDPattern = regexp.MustCompile("^[a-z0-9][a-z0-9._-]{0,127}$")
 
 // Template represents a scan configuration template
 type Template struct {
@@ -58,47 +61,69 @@ const (
 	templateListKey        = "scan:template:list"
 	systemTemplatesListKey = "scan:system-templates"
 	allScriptsMarker       = "*"
+	defaultModulesMarker   = "sirius:defaults"
+	scribeScriptPrefix     = "scribe:"
 )
 
-func canonicalizeEnabledScriptRef(value string) string {
+func canonicalizeEnabledScriptRef(value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return ""
+	if trimmed == "" || trimmed == allScriptsMarker || trimmed == defaultModulesMarker {
+		return trimmed, nil
 	}
-	if trimmed == allScriptsMarker {
-		return allScriptsMarker
-	}
-
-	segments := strings.Split(trimmed, "/")
-	lastSegment := trimmed
-	for i := len(segments) - 1; i >= 0; i-- {
-		if segments[i] != "" {
-			lastSegment = segments[i]
-			break
+	if id, ok := strings.CutPrefix(trimmed, scribeScriptPrefix); ok {
+		if !scribeModuleIDPattern.MatchString(id) {
+			return "", fmt.Errorf("invalid Scribe script entry %q", value)
 		}
+		return trimmed, nil
 	}
 
-	if strings.HasSuffix(strings.ToLower(lastSegment), ".nse") {
-		return lastSegment[:len(lastSegment)-4]
+	if strings.Contains(trimmed, ":") {
+		return "", fmt.Errorf("invalid namespaced script entry %q", value)
 	}
 
-	return lastSegment
+	name := strings.TrimRight(trimmed, "/")
+	name = name[strings.LastIndexByte(name, '/')+1:]
+	if strings.HasSuffix(strings.ToLower(name), ".nse") {
+		name = name[:len(name)-len(".nse")]
+	}
+	if strings.HasSuffix(strings.ToLower(name), ".nse") {
+		return "", fmt.Errorf("invalid NSE script entry %q", value)
+	}
+	if !nseScriptNamePattern.MatchString(name) || strings.Contains(name, "..") {
+		return "", fmt.Errorf("invalid NSE script entry %q", value)
+	}
+	return name, nil
 }
 
-func normalizeTemplateEnabledScripts(values []string) []string {
+func normalizeTemplateEnabledScripts(values []string) ([]string, error) {
+	return normalizeEnabledScriptRefs(values, nil)
+}
+
+// A nil onInvalid rejects the first invalid entry. Stored templates provide a
+// callback so invalid entries can be skipped and reported together.
+func normalizeEnabledScriptRefs(values []string, onInvalid func(error)) ([]string, error) {
 	if len(values) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	normalized := make([]string, 0, len(values))
 	seen := make(map[string]struct{}, len(values))
+	wildcard := false
 	for _, value := range values {
-		canonical := canonicalizeEnabledScriptRef(value)
+		canonical, err := canonicalizeEnabledScriptRef(value)
+		if err != nil {
+			if onInvalid == nil {
+				return nil, err
+			}
+			onInvalid(err)
+			continue
+		}
 		if canonical == "" {
 			continue
 		}
 		if canonical == allScriptsMarker {
-			return []string{allScriptsMarker}
+			wildcard = true
+			continue
 		}
 		if _, exists := seen[canonical]; exists {
 			continue
@@ -107,19 +132,37 @@ func normalizeTemplateEnabledScripts(values []string) []string {
 		normalized = append(normalized, canonical)
 	}
 
-	return normalized
+	if wildcard {
+		normalized = slices.DeleteFunc(normalized, func(ref string) bool {
+			return !strings.HasPrefix(ref, scribeScriptPrefix)
+		})
+		normalized = slices.Insert(normalized, 0, allScriptsMarker)
+	}
+	return normalized, nil
 }
 
-func normalizeTemplate(template *Template) {
-	template.EnabledScripts = normalizeTemplateEnabledScripts(template.EnabledScripts)
+func normalizeTemplate(template *Template) error {
+	var invalidEntries []string
+	template.EnabledScripts, _ = normalizeEnabledScriptRefs(template.EnabledScripts, func(err error) {
+		invalidEntries = append(invalidEntries, err.Error())
+	})
+	if len(invalidEntries) > 0 {
+		slog.Warn("Skipped invalid enabled scripts while saving template (fail-open)",
+			"template_id", template.ID, "errors", invalidEntries)
+	}
+	return nil
 }
 
 // GetTemplates returns all templates
 func GetTemplates(c *fiber.Ctx) error {
+	return getTemplates(c, store.NewValkeyStore)
+}
+
+func getTemplates(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 	ctx := context.Background()
 
 	// Get ValKey store
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to store",
@@ -171,6 +214,10 @@ func GetTemplates(c *fiber.Ctx) error {
 
 // GetTemplate returns a single template by ID
 func GetTemplate(c *fiber.Ctx) error {
+	return getTemplate(c, store.NewValkeyStore)
+}
+
+func getTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 	ctx := context.Background()
 	templateID := c.Params("id")
 	if !templateIDPattern.MatchString(templateID) {
@@ -180,7 +227,7 @@ func GetTemplate(c *fiber.Ctx) error {
 	}
 
 	// Get ValKey store
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to store",
@@ -205,6 +252,10 @@ func GetTemplate(c *fiber.Ctx) error {
 
 // CreateTemplate creates a new custom template
 func CreateTemplate(c *fiber.Ctx) error {
+	return createTemplate(c, store.NewValkeyStore)
+}
+
+func createTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 	ctx := context.Background()
 
 	var template Template
@@ -213,7 +264,11 @@ func CreateTemplate(c *fiber.Ctx) error {
 			"error": "Invalid request body",
 		})
 	}
-	normalizeTemplate(&template)
+	if err := normalizeTemplate(&template); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": err.Error(),
+		})
+	}
 
 	// Validate template
 	if err := validateTemplate(&template); err != nil {
@@ -231,7 +286,7 @@ func CreateTemplate(c *fiber.Ctx) error {
 	template.UpdatedAt = now
 
 	// Get ValKey store
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to store",
@@ -266,6 +321,10 @@ func CreateTemplate(c *fiber.Ctx) error {
 
 // UpdateTemplate updates an existing template
 func UpdateTemplate(c *fiber.Ctx) error {
+	return updateTemplate(c, store.NewValkeyStore)
+}
+
+func updateTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 	ctx := context.Background()
 	templateID := c.Params("id")
 	if !templateIDPattern.MatchString(templateID) {
@@ -283,7 +342,11 @@ func UpdateTemplate(c *fiber.Ctx) error {
 
 	// Ensure ID matches
 	template.ID = templateID
-	normalizeTemplate(&template)
+	if err := normalizeTemplate(&template); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": err.Error(),
+		})
+	}
 
 	// Validate template
 	if err := validateTemplate(&template); err != nil {
@@ -293,7 +356,7 @@ func UpdateTemplate(c *fiber.Ctx) error {
 	}
 
 	// Get ValKey store
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to store",
@@ -335,6 +398,10 @@ func UpdateTemplate(c *fiber.Ctx) error {
 
 // DeleteTemplate deletes a template
 func DeleteTemplate(c *fiber.Ctx) error {
+	return deleteTemplate(c, store.NewValkeyStore)
+}
+
+func deleteTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 	ctx := context.Background()
 	templateID := c.Params("id")
 	if !templateIDPattern.MatchString(templateID) {
@@ -344,7 +411,7 @@ func DeleteTemplate(c *fiber.Ctx) error {
 	}
 
 	// Get ValKey store
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to store",
@@ -398,13 +465,18 @@ func getTemplateByID(ctx context.Context, kvStore store.KVStore, id string) (*Te
 	if err := json.Unmarshal([]byte(resp.Message.Value), &template); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal template: %w", err)
 	}
-	normalizeTemplate(&template)
+	var invalidEntries []string
+	template.EnabledScripts, _ = normalizeEnabledScriptRefs(template.EnabledScripts, func(err error) {
+		invalidEntries = append(invalidEntries, err.Error())
+	})
+	if len(invalidEntries) > 0 {
+		slog.Warn("Skipped invalid enabled scripts in stored template", "template_id", id, "errors", invalidEntries)
+	}
 
 	return &template, nil
 }
 
 func storeTemplate(ctx context.Context, kvStore store.KVStore, template *Template) error {
-	normalizeTemplate(template)
 	templateJSON, err := json.Marshal(template)
 	if err != nil {
 		return fmt.Errorf("failed to marshal template: %w", err)
@@ -427,9 +499,6 @@ func validateTemplate(template *Template) error {
 	}
 	if template.Name == "" {
 		return fmt.Errorf("template name is required")
-	}
-	if len(template.EnabledScripts) == 0 {
-		return fmt.Errorf("template must have at least one enabled script")
 	}
 	if len(template.ScanOptions.ScanTypes) == 0 {
 		return fmt.Errorf("template must have at least one scan type")

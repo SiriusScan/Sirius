@@ -40,7 +40,7 @@ mechanically (see `.github/workflows/check-pin-consistency.yml`).
 | `GO_API_COMMIT_SHA` | `SiriusScan/go-api` | Packaged migrator and sibling SDK source used by app-terminal | Full SHA of the SDK tag locked in the API Go module files. The scanner and agent select SDK versions through their own locks. |
 | `APP_SCANNER_COMMIT_SHA` | `SiriusScan/app-scanner` | Scanner binary (`/scanner`) | Full SHA. CGO build, depends on `libpcap` and `pingpp`. |
 | `APP_TERMINAL_COMMIT_SHA` | `SiriusScan/app-terminal` | Terminal binary (`/terminal`) | Full SHA. |
-| `SIRIUS_NSE_COMMIT_SHA` | `SiriusScan/sirius-nse` | NSE script repo bundled with the scanner | Full SHA. |
+| `SIRIUS_NSE_COMMIT_SHA` | `SiriusScan/sirius-scripts` | NSE script repo bundled with the scanner | Full SHA. |
 | `APP_AGENT_COMMIT_SHA` | `SiriusScan/app-agent` | Agent server (`/app-agent-src/server`) | Full SHA. |
 | `APP_SYSTEM_MONITOR_COMMIT_SHA` | `SiriusScan/app-system-monitor` | `system-monitor` sidecar binary | Full SHA. Built in `utility-go-binaries` stage. |
 | `APP_ADMINISTRATOR_COMMIT_SHA` | `SiriusScan/app-administrator` | `administrator` binary | Full SHA. Built in `utility-go-binaries` stage. |

@@ -8,6 +8,7 @@ import type {
 } from "~/types/agentTemplateTypes";
 import { API_BASE_URL, apiFetch } from "~/server/api/shared/apiClient";
 import { readApiJson, requireApiOk } from "~/server/api/shared/apiErrors";
+import { encodePathSegment } from "~/server/api/shared/pathSegment";
 
 // Zod schemas for validation
 const templateIdSchema = z.object({
@@ -58,9 +59,10 @@ export const agentTemplatesRouter = createTRPCRouter({
   getTemplate: protectedProcedure
     .input(templateIdSchema)
     .query(async ({ input }): Promise<AgentTemplate | null> => {
+      const idSegment = encodePathSegment(input.id, "agent template id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/${input.id}`
+          `${API_BASE_URL}/api/agent-templates/${idSegment}`
         );
         if (response.status === 404) {
           return null;
@@ -136,9 +138,10 @@ export const agentTemplatesRouter = createTRPCRouter({
   updateTemplate: protectedProcedure
     .input(updateTemplateSchema)
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "agent template id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/${input.id}`,
+          `${API_BASE_URL}/api/agent-templates/${idSegment}`,
           {
             method: "PUT",
             headers: {
@@ -165,9 +168,10 @@ export const agentTemplatesRouter = createTRPCRouter({
   deleteTemplate: protectedProcedure
     .input(templateIdSchema)
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "agent template id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/${input.id}`,
+          `${API_BASE_URL}/api/agent-templates/${idSegment}`,
           {
             method: "DELETE",
           }
@@ -186,9 +190,10 @@ export const agentTemplatesRouter = createTRPCRouter({
   testTemplate: protectedProcedure
     .input(testTemplateSchema)
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.templateId, "agent template id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/${input.templateId}/test`,
+          `${API_BASE_URL}/api/agent-templates/${idSegment}/test`,
           {
             method: "POST",
             headers: {
@@ -211,9 +216,10 @@ export const agentTemplatesRouter = createTRPCRouter({
   deployTemplate: protectedProcedure
     .input(deployTemplateSchema)
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.templateId, "agent template id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/${input.templateId}/deploy`,
+          `${API_BASE_URL}/api/agent-templates/${idSegment}/deploy`,
           {
             method: "POST",
             headers: {
@@ -260,9 +266,10 @@ export const agentTemplatesRouter = createTRPCRouter({
   getTemplateResults: protectedProcedure
     .input(templateIdSchema)
     .query(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "agent template id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/${input.id}/results`
+          `${API_BASE_URL}/api/agent-templates/${idSegment}/results`
         );
 
         requireApiOk(response, "Failed to fetch results");

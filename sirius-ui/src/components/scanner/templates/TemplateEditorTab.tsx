@@ -35,7 +35,14 @@ import {
   ALL_NSE_SCRIPTS,
   canonicalizeScriptId,
   canonicalizeScriptIds,
+  buildEnabledScriptRefs,
+  expandWildcardExcluding,
+  hasVulnerabilityScanType,
+  initialIncludeDefaults,
+  isValidScribeModuleId,
+  partitionScriptRefs,
 } from "~/utils/nseScriptIds";
+import ScribeModuleSelector from "./ScribeModuleSelector";
 
 interface TemplateEditorTabProps {
   templateId?: string;
@@ -48,7 +55,14 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
 }) => {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  // NSE refs (and the `*` wildcard) as stored; Scribe module ids are kept
+  // separately and saved back as `scribe:<id>`.
   const [selectedScripts, setSelectedScripts] = useState<string[]>([]);
+  const [selectedScribeModules, setSelectedScribeModules] = useState<string[]>([]);
+  // "Include Sirius default modules": the reserved `sirius:defaults` entry.
+  // On for a new profile; set from the stored profile when editing.
+  const [includeDefaults, setIncludeDefaults] = useState(true);
+  const [storedIncludesDefaults, setStoredIncludesDefaults] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [groupByProtocol, setGroupByProtocol] = useState(true);
   const [filterMode, setFilterMode] = useState<
@@ -86,6 +100,9 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     { enabled: !!templateId }
   );
 
+  // Check if this is a system profile (read-only)
+  const isSystemProfile = existingTemplate?.type === "system";
+
   // Fetch scripts - with proper loading and error handling
   const {
     data: scripts,
@@ -95,6 +112,22 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     retry: 2,
     refetchOnWindowFocus: false,
   });
+
+  const {
+    data: scribeCatalog,
+    isLoading: scribeLoading,
+    error: scribeError,
+    refetch: refetchScribeModules,
+  } = api.store.getScribeModules.useQuery(undefined, {
+    refetchOnWindowFocus: false,
+  });
+  const scribeModules = useMemo(
+    () => scribeCatalog?.modules ?? [],
+    [scribeCatalog]
+  );
+  // The engine understands `sirius:defaults` only when it publishes the
+  // Scribe manifest.
+  const defaultsSupported = scribeCatalog?.available === true;
 
   const availableScripts = useMemo(() => scripts ?? [], [scripts]);
   const availableCanonicalScriptIds = useMemo(
@@ -128,7 +161,21 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     if (existingTemplate) {
       setName(existingTemplate.name);
       setDescription(existingTemplate.description ?? "");
-      setSelectedScripts(existingTemplate.enabled_scripts ?? []);
+      const refs = partitionScriptRefs(existingTemplate.enabled_scripts);
+      const hasWildcard = refs.nse.some(
+        (ref) => canonicalizeScriptId(ref) === ALL_NSE_SCRIPTS
+      );
+      setSelectedScripts(refs.nse);
+      setSelectedScribeModules(refs.scribe);
+      setStoredIncludesDefaults(refs.includesDefaults);
+      setIncludeDefaults(
+        initialIncludeDefaults({
+          isNew: false,
+          profileType: existingTemplate.type,
+          storedIncludesDefaults: refs.includesDefaults,
+          hasWildcard,
+        })
+      );
       // Initialize scan options from existing template
       const opts = existingTemplate.scan_options;
       if (opts) {
@@ -175,10 +222,52 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     selectedScripts,
   ]);
 
+  // Check for invalid Scribe module references (malformed ids that the API will reject)
+  const invalidScribeModules = useMemo(
+    () => selectedScribeModules.filter((id) => !isValidScribeModuleId(id)),
+    [selectedScribeModules]
+  );
+
+  // What is persisted: keep the `*` wildcard instead of expanding it, so
+  // wildcard profiles round-trip and keep running default Scribe modules.
+  // Explicit script references are preserved even if not yet synced to ValKey.
+  const enabledScriptRefs = useMemo(
+    () =>
+      buildEnabledScriptRefs({
+        nseRefs: hasWildcardSelection
+          ? [ALL_NSE_SCRIPTS]
+          : canonicalizeScriptIds(selectedScripts),
+        scribeIds: selectedScribeModules,
+        includeDefaults,
+        defaultsSupported,
+        storedIncludesDefaults,
+      }),
+    [
+      defaultsSupported,
+      hasWildcardSelection,
+      includeDefaults,
+      selectedScribeModules,
+      selectedScripts,
+      storedIncludesDefaults,
+    ]
+  );
+
+  const vulnerabilityPhaseEnabled = useMemo(
+    () => hasVulnerabilityScanType(scanTypes),
+    [scanTypes]
+  );
+  const noScriptsForVulnerabilityPhase =
+    vulnerabilityPhaseEnabled && enabledScriptRefs.length === 0;
+
   const createMutation = api.templates.createTemplate.useMutation({
     onSuccess: () => {
       void utils.templates.getTemplates.invalidate();
       onClose();
+    },
+    onError: (error) => {
+      toast.error("Failed to create profile", {
+        description: error.message || "Could not create this scan profile.",
+      });
     },
   });
 
@@ -187,10 +276,25 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       void utils.templates.getTemplates.invalidate();
       onClose();
     },
+    onError: (error) => {
+      toast.error("Failed to update profile", {
+        description: error.message || "Could not update this scan profile.",
+      });
+    },
   });
 
   const handleToggleScript = (scriptId: string) => {
     const canonicalTarget = canonicalizeScriptId(scriptId);
+    if (hasWildcardSelection) {
+      // Unselecting one script from "all scripts" turns the wildcard into
+      // the explicit list of every other available script and preserves
+      // default Scribe modules via sirius:defaults.
+      setSelectedScripts(
+        expandWildcardExcluding(availableCanonicalScriptIds, [canonicalTarget])
+      );
+      setIncludeDefaults(true);
+      return;
+    }
     setSelectedScripts((prev) => {
       const alreadySelected = prev.some(
         (id) => canonicalizeScriptId(id) === canonicalTarget
@@ -229,18 +333,26 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     const protocolScripts = filteredScripts
       .filter((s) => s.protocol === protocol)
       .map((s) => s.id);
+    const protocolCanonicalIds = new Set(
+      protocolScripts.map((id) => canonicalizeScriptId(id)).filter(Boolean)
+    );
 
-    const allSelected = protocolScripts.every((id) => isScriptSelected(id));
+    const allSelected =
+      protocolScripts.length > 0 &&
+      protocolScripts.every((id) => isScriptSelected(id));
 
     if (allSelected) {
+      if (hasWildcardSelection) {
+        // Unselecting a protocol from "all scripts" expands the wildcard
+        // cleanly and preserves default Scribe modules via sirius:defaults.
+        setSelectedScripts(
+          expandWildcardExcluding(availableCanonicalScriptIds, protocolScripts)
+        );
+        setIncludeDefaults(true);
+        return;
+      }
       setSelectedScripts((prev) =>
-        prev.filter(
-          (id) =>
-            !protocolScripts.some(
-              (protocolId) =>
-                canonicalizeScriptId(protocolId) === canonicalizeScriptId(id)
-            )
-        )
+        prev.filter((id) => !protocolCanonicalIds.has(canonicalizeScriptId(id)))
       );
     } else {
       setSelectedScripts((prev) => {
@@ -276,45 +388,70 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
   const collapseAll = () =>
     setCollapsedProtocols(new Set(Object.keys(scriptsByProtocol)));
 
-  const handleSave = () => {
-    if (!name.trim()) return;
-    if (scanTypes.length === 0) return;
-    if (missingScripts.length > 0) {
-      toast.error("Profile has unlinked scripts", {
-        description:
-          "Remove missing script references before saving this profile.",
-      });
-      return;
+  const validateBeforeSave = (targetName: string): boolean => {
+    if (!targetName.trim()) {
+      toast.error("Profile name is required");
+      return false;
     }
+    if (scanTypes.length === 0) {
+      toast.error("At least one scan phase is required");
+      return false;
+    }
+    if (missingScripts.length > 0) {
+      toast.warning("Profile includes scripts not yet in the local catalog", {
+        description: "Saving anyway; the scanner will run available scripts and warn on missing ones.",
+      });
+    }
+    if (invalidScribeModules.length > 0) {
+      toast.warning("Profile includes non-standard Scribe module references", {
+        description: "Saving anyway; the scanner will warn and skip unrecognized entries.",
+      });
+    }
+    if (noScriptsForVulnerabilityPhase) {
+      toast.warning("No explicit scripts or modules selected for Vulnerability phase", {
+        description: "Saving anyway; the scanner will run service detection (-sV).",
+      });
+    }
+    if (scribeError) {
+      toast.warning("Scribe module catalog could not be loaded", {
+        description: "Saving anyway with existing selections preserved.",
+      });
+    }
+    return true;
+  };
 
-    const baseData = {
-      name: name.trim(),
-      description: description.trim(),
-      enabled_scripts: validSelectedScripts,
-      type: "custom" as const,
-      scan_options: {
-        scan_types: scanTypes,
-        port_range: portRange,
-        aggressive: aggressive,
-        max_retries: maxRetries,
-        parallel: parallel,
-        exclude_ports: excludePorts
-          ? excludePorts
-              .split(",")
-              .map((p) => p.trim())
-              .filter(Boolean)
-          : undefined,
-        agent_scan: agentScanEnabled
-          ? {
-              enabled: true,
-              mode: agentScanMode,
-              agent_ids: [] as string[],
-              timeout: agentScanTimeout,
-              concurrency: agentScanConcurrency,
-            }
-          : undefined,
-      },
-    };
+  const buildProfilePayload = (targetName: string) => ({
+    name: targetName.trim(),
+    description: description.trim(),
+    enabled_scripts: enabledScriptRefs,
+    type: "custom" as const,
+    scan_options: {
+      scan_types: scanTypes,
+      port_range: portRange,
+      aggressive: aggressive,
+      max_retries: maxRetries,
+      parallel: parallel,
+      exclude_ports: excludePorts
+        ? excludePorts
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean)
+        : undefined,
+      agent_scan: agentScanEnabled
+        ? {
+            enabled: true,
+            mode: agentScanMode,
+            agent_ids: [] as string[],
+            timeout: agentScanTimeout,
+            concurrency: agentScanConcurrency,
+          }
+        : undefined,
+    },
+  });
+
+  const handleSave = () => {
+    if (!validateBeforeSave(name)) return;
+    const baseData = buildProfilePayload(name);
 
     if (templateId && !isSystemProfile) {
       // Update existing custom profile
@@ -329,51 +466,14 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
   };
 
   const handleSaveAsCopy = () => {
-    if (missingScripts.length > 0) {
-      toast.error("Profile has unlinked scripts", {
-        description:
-          "Remove missing script references before saving this profile copy.",
-      });
-      return;
-    }
-    // Set name to copy version
-    setName(`${name} (Copy)`);
-    // Force create new by treating as if no templateId
-    // We'll trigger save on next render
-    setTimeout(() => {
-      const newId = `custom-${Date.now()}-${Math.random()
-        .toString(36)
-        .substr(2, 9)}`;
-      const baseData = {
-        name: `${existingTemplate?.name ?? name} (Copy)`,
-        description: description.trim(),
-        enabled_scripts: validSelectedScripts,
-        type: "custom" as const,
-        scan_options: {
-          scan_types: scanTypes,
-          port_range: portRange,
-          aggressive: aggressive,
-          max_retries: maxRetries,
-          parallel: parallel,
-          exclude_ports: excludePorts
-            ? excludePorts
-                .split(",")
-                .map((p) => p.trim())
-                .filter(Boolean)
-            : undefined,
-          agent_scan: agentScanEnabled
-            ? {
-                enabled: true,
-                mode: agentScanMode,
-                agent_ids: [] as string[],
-                timeout: agentScanTimeout,
-                concurrency: agentScanConcurrency,
-              }
-            : undefined,
-        },
-      };
-      createMutation.mutate({ id: newId, ...baseData });
-    }, 0);
+    const baseName = (existingTemplate?.name ?? name).trim();
+    const copyName = baseName ? `${baseName} (Copy)` : "";
+    if (!validateBeforeSave(copyName)) return;
+
+    const newId = `custom-${Date.now()}-${Math.random()
+      .toString(36)
+      .substr(2, 9)}`;
+    createMutation.mutate({ id: newId, ...buildProfilePayload(copyName) });
   };
 
   const isLoading = createMutation.isLoading || updateMutation.isLoading;
@@ -420,9 +520,6 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     });
     return grouped;
   }, [filteredScripts]);
-
-  // Check if this is a system profile (read-only)
-  const isSystemProfile = existingTemplate?.type === "system";
 
   return (
     <div className="space-y-6">
@@ -1118,18 +1215,101 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
         </div>
       )}
 
+      {/* Scribe module selection */}
+      {scribeError ? (
+        <div className="rounded-md border border-red-500/30 bg-red-500/5 p-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 text-red-400" />
+            <div>
+              <h5 className="font-medium text-red-300">
+                Failed to Load Scribe Modules
+              </h5>
+              <p className="mt-1 text-sm text-yellow-300">
+                Unable to read Scribe module status from ValKey. You can still save
+                this profile and existing selections will be preserved.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void refetchScribeModules()}
+                className="mt-3 border-red-500/30 text-red-300 hover:bg-red-500/10"
+              >
+                Retry
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <ScribeModuleSelector
+          modules={scribeModules}
+          selectedIds={selectedScribeModules}
+          onChange={setSelectedScribeModules}
+          defaultsApply={
+            vulnerabilityPhaseEnabled &&
+            (isSystemProfile ||
+              hasWildcardSelection ||
+              (defaultsSupported ? includeDefaults : storedIncludesDefaults))
+          }
+          inactiveReason={
+            !vulnerabilityPhaseEnabled
+              ? "The Vulnerability scan phase is disabled, so Scribe modules (including Sirius defaults) will not run with this profile. Stored selections are preserved."
+              : undefined
+          }
+          isLoading={scribeLoading}
+          defaultsToggle={
+            defaultsSupported
+              ? {
+                  checked: isSystemProfile
+                    ? vulnerabilityPhaseEnabled
+                    : hasWildcardSelection
+                    ? vulnerabilityPhaseEnabled
+                    : includeDefaults,
+                  onChange: setIncludeDefaults,
+                  lockedReason: isSystemProfile
+                    ? vulnerabilityPhaseEnabled
+                      ? "Built-in profiles always include Sirius default modules. A copy of this profile includes them too."
+                      : "This built-in profile does not include the Vulnerability scan phase, so default Scribe modules do not run."
+                    : hasWildcardSelection
+                    ? vulnerabilityPhaseEnabled
+                      ? "This profile runs all NSE scripts (*), which always includes Sirius default modules."
+                      : "This profile stores the wildcard (*), but default Scribe modules only run when the Vulnerability scan phase is enabled."
+                    : undefined,
+                }
+              : undefined
+          }
+        />
+      )}
+
       {/* Sticky Save Bar */}
       <div className="sticky bottom-0 z-10 flex justify-between gap-2 border-t border-gray-700 bg-gray-900/95 p-4 backdrop-blur-sm">
-        <div className="flex items-center gap-3 text-sm text-gray-400">
+        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-400">
           {validSelectedScripts.length > 0 && (
             <span>
               {validSelectedScripts.length} script
               {validSelectedScripts.length !== 1 ? "s" : ""} selected
             </span>
           )}
+          {selectedScribeModules.length > 0 && (
+            <span>
+              {selectedScribeModules.length} Scribe module
+              {selectedScribeModules.length !== 1 ? "s" : ""} selected
+            </span>
+          )}
           {missingScripts.length > 0 && (
             <span className="text-yellow-400">
               + {missingScripts.length} missing
+            </span>
+          )}
+          {invalidScribeModules.length > 0 && (
+            <span className="text-yellow-400">
+              {invalidScribeModules.length} non-standard Scribe ref
+              {invalidScribeModules.length !== 1 ? "s" : ""} (warning)
+            </span>
+          )}
+          {noScriptsForVulnerabilityPhase && (
+            <span className="text-yellow-400">
+              No scripts/modules selected — Vulnerability phase will run service
+              detection (-sV)
             </span>
           )}
         </div>
@@ -1145,7 +1325,11 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
           {isSystemProfile ? (
             <Button
               onClick={handleSaveAsCopy}
-              disabled={isLoading || scriptsLoading}
+              disabled={
+                !(existingTemplate?.name ?? name).trim() ||
+                scanTypes.length === 0 ||
+                isLoading
+              }
             >
               <Save className="mr-2 h-4 w-4" />
               Save as Copy
@@ -1156,8 +1340,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
               disabled={
                 !name.trim() ||
                 scanTypes.length === 0 ||
-                isLoading ||
-                scriptsLoading
+                isLoading
               }
             >
               <Save className="mr-2 h-4 w-4" />

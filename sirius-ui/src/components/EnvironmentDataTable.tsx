@@ -17,7 +17,10 @@ import { type EnvironmentTableData } from "~/server/api/routers/host";
 import { useRouter } from "next/router";
 import { cn } from "~/components/lib/utils";
 import { Download, Filter, MoreHorizontal, RefreshCw } from "lucide-react";
-import { getRiskLevel as getRiskLevelUtil } from "~/utils/riskScoreCalculator";
+import {
+  getHostMaxCvss,
+  getRiskLevel as getRiskLevelUtil,
+} from "~/utils/riskScoreCalculator";
 import { matchesSourceFilter } from "~/utils/tableFilters";
 import { downloadTableExport, type TableExportMetadata } from "~/utils/tableExport";
 
@@ -82,9 +85,11 @@ export function EnvironmentDataTable({
   const exportRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
-  // getRiskLevel — uses centralized util (count-only fallback)
-  const getRiskLevel = (count: number): string =>
-    getRiskLevelUtil(undefined, count);
+  // getHostRiskLevel — prefers per-host maxCvss (from vulnerabilities[] or maxCvss) over count fallback
+  const getHostRiskLevel = (
+    host: EnvironmentTableData & { maxCvss?: number }
+  ): string =>
+    getRiskLevelUtil(getHostMaxCvss(host), host.vulnerabilityCount ?? 0);
 
   // ── Pre-filter data based on quick-filters, dropdowns, and advanced ──
   const filteredData = useMemo(() => {
@@ -92,11 +97,10 @@ export function EnvironmentDataTable({
 
     // Quick-filter presets
     if (activeFilters.includes("highRisk")) {
-      rows = rows.filter(
-        (h) =>
-          getRiskLevel(h.vulnerabilityCount ?? 0) === "critical" ||
-          getRiskLevel(h.vulnerabilityCount ?? 0) === "high"
-      );
+      rows = rows.filter((h) => {
+        const level = getHostRiskLevel(h);
+        return level === "critical" || level === "high";
+      });
     }
     if (activeFilters.includes("windows")) {
       rows = rows.filter((h) =>
@@ -124,9 +128,7 @@ export function EnvironmentDataTable({
       );
     }
     if (riskFilter) {
-      rows = rows.filter(
-        (h) => getRiskLevel(h.vulnerabilityCount ?? 0) === riskFilter
-      );
+      rows = rows.filter((h) => getHostRiskLevel(h) === riskFilter);
     }
     if (sourceFilter) {
       rows = rows.filter((h) => matchesSourceFilter(h, sourceFilter));

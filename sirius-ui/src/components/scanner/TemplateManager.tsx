@@ -3,6 +3,7 @@ import { api } from "~/utils/api";
 import { Button } from "~/components/lib/ui/button";
 import { Input } from "~/components/lib/ui/input";
 import { Badge } from "~/components/lib/ui/badge";
+import { partitionScriptRefs } from "~/utils/nseScriptIds";
 import CustomScanBuilder from "./CustomScanBuilder";
 
 interface TemplateManagerProps {
@@ -126,7 +127,7 @@ const TemplateManager: React.FC<TemplateManagerProps> = ({ onClose }) => {
                   <div className="mt-3 space-y-1">
                     <div className="text-sm text-violet-200">
                       <span className="font-medium">Scripts:</span>{" "}
-                      {template.enabled_scripts.length}
+                      {partitionScriptRefs(template.enabled_scripts).nse.length}
                     </div>
                     <div className="text-sm text-violet-200">
                       <span className="font-medium">Scan Types:</span>{" "}
@@ -168,13 +169,13 @@ const TemplateManager: React.FC<TemplateManagerProps> = ({ onClose }) => {
               </div>
 
               {/* Show script list in a collapsible section */}
-              {template.enabled_scripts.length > 0 && (
+              {partitionScriptRefs(template.enabled_scripts).nse.length > 0 && (
                 <details className="mt-4">
                   <summary className="cursor-pointer text-sm text-violet-300 hover:text-violet-200">
                     Show enabled scripts
                   </summary>
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {template.enabled_scripts.map((scriptId) => (
+                    {partitionScriptRefs(template.enabled_scripts).nse.map((scriptId) => (
                       <Badge
                         key={scriptId}
                         variant="outline"

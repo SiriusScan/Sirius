@@ -6,8 +6,11 @@ import type { ScanResult } from "~/types/scanTypes";
 import { handleSendMsg } from "~/server/api/routers/queue";
 import { valkey } from "~/server/valkey";
 import { createCancelScanProcedure, createForceStopScanProcedure } from "./scanner-cancellation";
+import { createSyncModulesProcedure } from "./scanner-modules";
+import { SCRIBE_MANIFEST_KEY } from "~/utils/scribeModules";
 
 export type { CancelScanResponse, ForceStopResponse } from "./scanner-cancellation";
+export type { SyncModulesResponse } from "./scanner-modules";
 
 function decodeScanState(raw: string): ScanResult {
   return JSON.parse(Buffer.from(raw, "base64").toString("utf-8")) as ScanResult;
@@ -105,6 +108,12 @@ export const scannerRouter = createTRPCRouter({
     loadScan: loadCurrentScan,
     publishCancel: (message) => handleSendMsg("scan_control", message),
     markCancelled: compareAndSetScan,
+  }),
+
+  // Ask the scanner to pull scan modules (NSE + Scribe) from the module repo.
+  syncModules: createSyncModulesProcedure({
+    publishControl: (message) => handleSendMsg("scan_control", message),
+    readManifest: () => valkey.get(SCRIBE_MANIFEST_KEY),
   }),
 
   // Reset scan dashboard state - Tier 3 last resort: directly clears ValKey

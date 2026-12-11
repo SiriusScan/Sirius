@@ -11,6 +11,7 @@
 import { useMemo } from "react";
 import { api } from "~/utils/api";
 import { type EnvironmentTableData } from "~/server/api/routers/host";
+import { getHostMaxCvss, getRiskLevel } from "~/utils/riskScoreCalculator";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -161,10 +162,12 @@ export function useEnvironmentData(): UseEnvironmentDataReturn {
       osDistribution[os] = (osDistribution[os] || 0) + 1;
     });
 
-    // Risk / active counts
-    const riskyHosts = hosts.filter(
-      (h) => (h.vulnerabilityCount ?? 0) > 20,
-    ).length;
+    // Risk / active counts — evaluate per-host maxCvss when available so hosts
+    // with only risk-0 informational findings are not counted as high-risk.
+    const riskyHosts = hosts.filter((h) => {
+      const risk = getRiskLevel(getHostMaxCvss(h), h.vulnerabilityCount ?? 0);
+      return risk === "critical" || risk === "high";
+    }).length;
     const activeHosts = hosts.filter(
       (h) => (h as any).status !== "offline",
     ).length;

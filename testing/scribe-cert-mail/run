@@ -16,9 +16,11 @@ trap cleanup EXIT
 # PR merges, replace its pair with the merge commit on main.
 scribe_tls=f73a88abb1418131f28ec7b4dbda1f1948f63479          # scribe#31
 scribe_mail=180b894faf264c864a412da19e67aaff446f55ab         # scribe#32
+scribe_release=8a106978bbf30f1b8cb6eacf79760dfb2b2d7644      # scribe#29 (release helper, app-scanner#36's pin)
 scanner_policy=a0d2da11bdee8c68cd3fa4317e6d3984ac20bf1e      # app-scanner#33
 scanner_tls=f45f809091614b9b1ed2ca070a1ec41d249b85df         # app-scanner#39
 scanner_mail=2880354a7aace1fe25cab526d2872149336590b7        # app-scanner#41
+scanner_review=6d1f3e3f8257fed49a6eb0cb6544b06dc239f0d7      # app-scanner#36 (per-finding review mapping)
 scripts_cert=1278308071d490b3b312ba6c9aa8e1e2562cd5e6        # sirius-scripts#20
 scripts_mail=b1bc2101d8a977e16b5b9348c650c8bb037f2bd6        # sirius-scripts#23
 goapi_endpoint=09118233f31f7df143c55adc241deb149ee81497      # go-api#41 (migration 013)
@@ -50,9 +52,11 @@ merge() { # dir commit [resolver]
 
 checkout scribe scribe "$scribe_tls"
 merge scribe "$scribe_mail" scribe
+merge scribe "$scribe_release"
 checkout app-scanner scanner "$scanner_policy"
 merge scanner "$scanner_tls"
 merge scanner "$scanner_mail" app-scanner
+merge scanner "$scanner_review" app-scanner-review
 checkout sirius-scripts scripts "$scripts_cert"
 merge scripts "$scripts_mail"
 checkout go-api go-api "$goapi_endpoint"
@@ -118,6 +122,15 @@ printf '{"Replace":{"%s":"%s"}}' "$work/scanner/internal/scan/zz_cert_mail_stage
 (cd "$work/scanner" && env "${no_db[@]}" GOWORK="$work/scanner.work" CERT_MAIL_OUT="$out" \
   CERT_MAIL_TEMPLATES="$out/templates.json" CERT_MAIL_CATALOG="$work/scripts" \
   go test -race -overlay "$scanner_overlay" -count=1 -run '^TestCertMailScannerStage$' -v ./internal/scan | grep -E '^(---|    zz_|ok|FAIL|PASS)')
+
+echo "== stage 2b: sirius-scripts certificate-chain regressions on the combined scanner"
+# Named loopback tests only: the 22-condition runner test (includes the
+# ROCA-only zero-risk case) and the saved-profile regression (expired sibling
+# beside the zero-risk SIRIUS-REVIEW-CVE-2017-15361 record).
+(cd "$work/scripts" && env "${no_db[@]}" GOWORK="$work/scanner.work" \
+  python3 -B scribe/tests/certificate-chain/verify_scanner.py "$work/scanner" | grep -E '^(---|    ---|ok|FAIL|PASS)')
+(cd "$work/scripts" && env "${no_db[@]}" GOWORK="$work/scanner.work" \
+  python3 -B scribe/tests/certificate-chain/verify_profile.py "$work/scanner" | grep -E '^(---|    ---|ok|FAIL|PASS)')
 
 echo "== stage 3: ingest through the Community API into PostgreSQL with Core migrations through 013"
 (cd "$work/sirius/sirius-api" && env "${db_env[@]}" GOWORK="$work/api.work" CERT_MAIL_OUT="$out" \

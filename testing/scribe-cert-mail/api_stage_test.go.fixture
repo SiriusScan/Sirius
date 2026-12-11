@@ -80,8 +80,13 @@ type certMailRow struct {
 	Port             *int      `json:"port"`
 	FirstSeen        time.Time `json:"first_seen"`
 	LastSeen         time.Time `json:"last_seen"`
+	RiskScore        float64   `json:"RiskScore"`
 	Finding          *struct {
-		Metadata map[string]any `json:"metadata"`
+		RiskScore  float64        `json:"riskScore"`
+		CVEID      string         `json:"cve_id"`
+		Confidence float64        `json:"confidence"`
+		Tags       []string       `json:"tags"`
+		Metadata   map[string]any `json:"metadata"`
 	} `json:"finding"`
 }
 
@@ -117,6 +122,8 @@ func TestCertMailPostgresStage(t *testing.T) {
 	var ports struct {
 		TLSPrimary   int    `json:"tls_primary"`
 		TLSSecondary int    `json:"tls_secondary"`
+		ROCAOnly     int    `json:"roca_only"`
+		ROCAExpired  int    `json:"roca_expired"`
 		SMTP         int    `json:"smtp"`
 		IMAP         int    `json:"imap"`
 		POP3         int    `json:"pop3"`
@@ -251,6 +258,40 @@ func TestCertMailPostgresStage(t *testing.T) {
 	}
 	if n := len(refresh); n != 8 {
 		t.Fatalf("observations after refresh = %d: %v", n, keys(refresh))
+	}
+
+	// Review mapping (app-scanner#36) persisted next to the earlier rows.
+	final := post["review"]
+	reviewVID := "SIRIUS-REVIEW-CVE-2017-15361"
+	for key, before := range refresh {
+		after, ok := final[key]
+		if !ok || !after.LastSeen.Equal(before.LastSeen) || observed(after) != observed(before) {
+			t.Fatalf("review scan changed %s: before=%+v after=%+v", key, before, after)
+		}
+	}
+	for _, port := range []int{ports.ROCAOnly, ports.ROCAExpired} {
+		r, ok := final[ep(reviewVID, port)]
+		if !ok || r.RiskScore != 0 || r.Finding.RiskScore != 0 || r.Finding.CVEID != "" || r.Finding.Confidence != 0.3 ||
+			r.Finding.Metadata["review"] != true || r.Finding.Metadata["related_cve"] != "CVE-2017-15361" {
+			t.Fatalf("review row on tcp/%d: %+v %+v", port, r, r.Finding)
+		}
+	}
+	if _, ok := final[ep(reviewVID, ports.ROCAOnly)]; !ok || countVID(final, expired) != 3 {
+		t.Fatalf("expired observations = %d", countVID(final, expired))
+	}
+	if _, onlyExpired := final[ep(expired, ports.ROCAOnly)]; onlyExpired {
+		t.Fatal("ROCA-only endpoint reported an affirmative expiry")
+	}
+	sibling := final[ep(expired, ports.ROCAExpired)]
+	if sibling.RiskScore != 5 || sibling.Finding.Metadata["review"] != false || sibling.Finding.CVEID != "" {
+		t.Fatalf("expired sibling: %+v %+v", sibling, sibling.Finding)
+	}
+	if n := countVID(final, "CVE-2017-15361"); n != 0 || len(final) != 11 {
+		t.Fatalf("canonical CVE rows = %d, observations = %d: %v", n, len(final), keys(final))
+	}
+	var canonical int64
+	if err := db.Raw(`SELECT COUNT(1) FROM vulnerabilities WHERE v_id = 'CVE-2017-15361'`).Scan(&canonical).Error; err != nil || canonical != 0 {
+		t.Fatalf("canonical CVE catalog rows = %d err=%v", canonical, err)
 	}
 }
 

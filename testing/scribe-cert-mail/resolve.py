@@ -6,7 +6,7 @@ combined tree keeps both registrations and nothing else. Any conflict outside
 the expected files, or a hunk that no longer looks like a capability list,
 fails instead of guessing.
 
-usage: resolve.py scribe|app-scanner <checkout>
+usage: resolve.py scribe|app-scanner|app-scanner-review <checkout>
 """
 
 import re
@@ -91,7 +91,34 @@ def app_scanner(repo: Path) -> None:
                                  "fmt.Println(len(Functions(client)))\n\t// Output: 9\n"))
 
 
+def app_scanner_review(repo: Path) -> None:
+    """app-scanner#36 (per-finding review mapping) onto #33+#39+#41."""
+    want = {"go.mod", "go.sum", "internal/scribe/runner.go"}
+    need(conflicted(repo) == want, f"app-scanner#36 conflicts {sorted(conflicted(repo))}")
+
+    def require(ours: str, theirs: str) -> str:
+        need("github.com/SiriusScan/scribe " in ours and "github.com/SiriusScan/scribe " in theirs, "go.mod scribe pin")
+        return ours
+
+    def union(ours: str, theirs: str) -> str:
+        lines: list[str] = []
+        for line in (ours + theirs).splitlines(keepends=True):
+            if line not in lines:
+                lines.append(line)
+        return "".join(lines)
+
+    # #39 adds Options.TLSCertOptions and #36 adds Options.Now; keep both.
+    def options(ours: str, theirs: str) -> str:
+        need("TLSCertOptions tlscap.Options" in ours and "Now func() time.Time" in theirs, "runner Options fields")
+        return ours + theirs
+
+    resolve(repo / "go.mod", require)
+    resolve(repo / "go.sum", union)
+    resolve(repo / "internal/scribe/runner.go", options)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in {"scribe", "app-scanner"}:
+    modes = {"scribe": scribe, "app-scanner": app_scanner, "app-scanner-review": app_scanner_review}
+    if len(sys.argv) != 3 or sys.argv[1] not in modes:
         sys.exit(__doc__)
-    {"scribe": scribe, "app-scanner": app_scanner}[sys.argv[1]](Path(sys.argv[2]))
+    modes[sys.argv[1]](Path(sys.argv[2]))

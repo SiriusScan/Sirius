@@ -14,7 +14,8 @@ import { selectHostEvidence } from "./HostEvidence";
 const out = process.env.CERT_MAIL_OUT ?? "";
 const read = (name: string) => JSON.parse(readFileSync(join(out, name), "utf8"));
 const ports = read("ports.json") as {
-  tls_primary: number; tls_secondary: number; smtp: number; imap: number; pop3: number;
+  tls_primary: number; tls_secondary: number; roca_only: number; roca_expired: number;
+  smtp: number; imap: number; pop3: number;
   issuer_dn: string; not_after_unix: number;
 };
 const ip = "127.0.0.1";
@@ -84,4 +85,27 @@ void test("missing mail upgrade keeps protocol, encryption flag and policy on it
     }
     assert.doesNotMatch(item, /issuer_dn|not_after_unix/);
   }
+});
+
+void test("ROCA review stays a zero-risk review record beside the affirmative expiry", () => {
+  const response = read("sources-review.json");
+  const review = render(response, "SIRIUS-REVIEW-CVE-2017-15361");
+  assert.deepEqual(
+    [...observations(review.html).keys()].sort(),
+    [`tcp/${ports.roca_only}`, `tcp/${ports.roca_expired}`].sort(),
+  );
+  assert.match(review.html, /Needs review/);
+  assert.equal(review.selected.riskScore, 0);
+  assert.ok(review.selected.observations.every((o) => o.snapshot?.scribe?.needsReview === true));
+
+  const expired = render(response, "SCRIBE-CERTIFICATE-CHAIN-EXPIRED");
+  const items = observations(expired.html);
+  assert.deepEqual(
+    [...items.keys()].sort(),
+    [`tcp/${ports.tls_primary}`, `tcp/${ports.tls_secondary}`, `tcp/${ports.roca_expired}`].sort(),
+  );
+  assert.ok(!items.has(`tcp/${ports.roca_only}`));
+  assert.doesNotMatch(expired.html, /Needs review/);
+  assert.ok(expired.selected.riskScore > 0);
+  assert.equal(selectHostEvidence(response, ip, "CVE-2017-15361"), undefined);
 });

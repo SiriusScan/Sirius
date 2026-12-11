@@ -45,7 +45,7 @@ func main() {
 	api := fiber.New()
 	api.Post("/host/with-source", handlers.AddHostWithSource)
 	api.Get("/host/:id/sources", handlers.GetHostWithSources)
-	for _, name := range []string{"mysql-0", "mysql-1", "tls10", "tls11", "smb", "redis", "sql", "nginx"} {
+	for _, name := range []string{"mysql-0", "mysql-1", "tls10", "tls11", "smb", "redis", "sql", "nginx", "tds-unencrypted", "tds-login-packet-only", "esxi"} {
 		payload, err := os.ReadFile(os.Args[1] + "/" + name + ".json")
 		check(err)
 		request(api, "POST", "/host/with-source", payload)

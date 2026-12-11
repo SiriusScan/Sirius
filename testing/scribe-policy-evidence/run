@@ -33,10 +33,10 @@ physical() { (cd -- "$1" && pwd -P); }
 scanner_policy=a0d2da11bdee8c68cd3fa4317e6d3984ac20bf1e  # app-scanner#33
 scanner_mysql=4ffd62206c248663b890e47473caf62e62a8c764   # app-scanner#45
 scanner_tls=42707ddaa8cfac937c696b3bd62687f9d848170a     # app-scanner#46
-scanner_smb=873f3ac8e3df25e2c9fab74a9ed4a96540103c3a     # app-scanner#47
+scanner_smb=610b01e5855d5de5654e32130cde9109b43e6ef9     # app-scanner#47
 scripts_mysql=1fe38906ab8825dc3a2d9552be787089175d431d  # sirius-scripts#31
 scripts_tls=f426d464acb118d27f3f4352a84fb02b2b532811    # sirius-scripts#33
-scripts_smb=f721c552f94e172958b986c3be683a2a0109423c    # sirius-scripts#35
+scripts_smb=03141778c7f9836718d7ec80bae6a70a95a89507    # sirius-scripts#35
 scanner_redis=a5fde347e904592cbc20b9812dd0182f64720f30  # app-scanner#53
 scripts_redis=19b75726b5201c3600cb508c7f3773342ebffdfc  # sirius-scripts#39
 scanner_sql=1f3f80d06f6e88a52be242531a437e197caee2f3    # app-scanner#51
@@ -44,6 +44,10 @@ scripts_sql=ea0c11bb60f3e30275c8a36bb85382af15f8adca    # sirius-scripts#38
 scribe_sql=2cd17397762029dbb775897bdbc51200c72fbfa9     # scribe#38
 scanner_nginx=6d1f3e3f8257fed49a6eb0cb6544b06dc239f0d7  # app-scanner#36 (Scribe #29 pin)
 scripts_nginx=5f76da31b060b470007ad4a6f1208c0754f80ea2  # sirius-scripts#16
+scripts_tds_policy=c66691e76edbdcd75c3e277a4bb9eaa1dbfcfebd  # sirius-scripts#18
+scanner_esxi=b58f4b450cd87be2e4096475eb227d636d192543       # app-scanner#54
+scripts_esxi=96034115941abdacfda69a6be625fc51bd4c95d8        # sirius-scripts#40
+scribe_esxi=7fece2cddb81cfc91c1133f7538889538f103a76         # scribe#40
 
 out="$work/out"
 mkdir -p "$out/payloads"
@@ -57,7 +61,7 @@ run_scanner() {
   else
     checkout app-scanner "scanner-$phase" "$scanner_pin"
     scanner="$work/scanner-$phase"
-    if [[ "$phase" == tls || "$phase" == smb ]]; then apply_commit "scanner-$phase" "$scanner_policy"; fi
+    if [[ "$phase" == tls || "$phase" == smb || "$phase" == tds-policy ]]; then apply_commit "scanner-$phase" "$scanner_policy"; fi
   fi
   if [[ -n "$catalog_root" ]]; then
     catalog=$(physical "$catalog_root")
@@ -65,10 +69,12 @@ run_scanner() {
     checkout sirius-scripts "scripts-$phase" "$catalog_pin"
     catalog="$work/scripts-$phase"
   fi
-  if [[ "$phase" == sql ]]; then
-    checkout scribe scribe-sql "$scribe_sql"
-    sdk="$work/scribe-sql"
-    workspace="$work/sql.work"
+  if [[ "$phase" == sql || "$phase" == esxi ]]; then
+    local sdk_pin=$scribe_sql
+    if [[ "$phase" == esxi ]]; then sdk_pin=$scribe_esxi; fi
+    checkout scribe "scribe-$phase" "$sdk_pin"
+    sdk="$work/scribe-$phase"
+    workspace="$work/$phase.work"
     (cd "$work" && env GOWORK=off go work init "$scanner" "$sdk" && mv go.work "$workspace")
   fi
   echo "== scanner $phase"
@@ -78,10 +84,11 @@ run_scanner() {
     git -C "$catalog" log -1 --format='catalog %H'
     GOWORK=off go list -mod=readonly -m github.com/SiriusScan/scribe
     "$work/make-overlay" "$phase" "$scanner" "$catalog" "$fixture" "$work/overlay-$phase" "$sdk" > "$work/$phase.json"
-    unset MYSQL_GREETING_LIVE_MARIADB_PORT REDIS_HELLO_LIVE
+    unset MYSQL_GREETING_LIVE_MARIADB_PORT REDIS_HELLO_LIVE VIRTUALIZATION_SOURCED_REQUEST_OUT
     env GOWORK="$workspace" DB_HOST=127.0.0.1 DB_PORT=1 SOURCE_CAPTURE="$out/payloads" \
       MYSQL_GREETING_SCRIPTS="$catalog" TLS_NEGOTIATION_REPO="$catalog" SMB_CATALOG_REPO="$catalog" \
       REDIS_HELLO_SCRIPTS="$catalog" TDS_PRELOGIN_SCRIPTS="$catalog" HTTP_SERVER_RELEASE_REPO="$catalog" \
+      DATABASE_TRANSPORT_REPO="$catalog" VIRTUALIZATION_PUBLIC_BUILD_SCRIPTS="$catalog" \
       go test -mod=readonly -short -race -count=1 -overlay "$work/$phase.json" -run "^$test$" ./internal/scan
     if [[ "$phase" == redis ]]; then
       env GOWORK=off DB_HOST=127.0.0.1 DB_PORT=1 REDIS_HELLO_SCRIPTS="$catalog" \
@@ -101,6 +108,8 @@ run_scanner smb "${POLICY_EVIDENCE_SMB_SCANNER:-}" "${POLICY_EVIDENCE_SMB_CATALO
 run_scanner redis "${POLICY_EVIDENCE_REDIS_SCANNER:-}" "${POLICY_EVIDENCE_REDIS_CATALOG:-}" "$scanner_redis" "$scripts_redis" TestRedisHelloSourceSubmission
 run_scanner sql "${POLICY_EVIDENCE_SQL_SCANNER:-}" "${POLICY_EVIDENCE_SQL_CATALOG:-}" "$scanner_sql" "$scripts_sql" TestTDSPreloginBuildCommunityLoopbackAndSourcePayload
 run_scanner nginx "${POLICY_EVIDENCE_NGINX_SCANNER:-}" "${POLICY_EVIDENCE_NGINX_CATALOG:-}" "$scanner_nginx" "$scripts_nginx" TestHttpServerReleaseScannerAdmissionAndMapping
+run_scanner tds-policy "${POLICY_EVIDENCE_TDS_SCANNER:-}" "${POLICY_EVIDENCE_TDS_CATALOG:-}" "$scanner_sql" "$scripts_tds_policy" TestDatabaseTransportTDSSavedProfile
+run_scanner esxi "${POLICY_EVIDENCE_ESXI_SCANNER:-}" "${POLICY_EVIDENCE_ESXI_CATALOG:-}" "$scanner_esxi" "$scripts_esxi" TestVirtualizationPublicBuildEndToEndAndCommunityPayload
 
 echo "== Community API and disposable PostgreSQL"
 checkout Sirius sirius "$sirius_profiles"

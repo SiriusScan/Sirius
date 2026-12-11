@@ -88,14 +88,14 @@ func bodyOfAssignedFunction(block *ast.BlockStmt, name string) *ast.BlockStmt {
 
 func sourceCapture(block *ast.BlockStmt, phase string) {
 	var handlers []*ast.FuncLit
-	for _, stmt := range block.List {
-		assign, ok := stmt.(*ast.AssignStmt)
+	ast.Inspect(block, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
 		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-			continue
+			return true
 		}
 		ident, ok := assign.Lhs[0].(*ast.Ident)
 		if !ok || ident.Name != "api" {
-			continue
+			return true
 		}
 		ast.Inspect(assign.Rhs[0], func(node ast.Node) bool {
 			if fn, ok := node.(*ast.FuncLit); ok && fn.Type.Params.NumFields() == 2 {
@@ -103,7 +103,8 @@ func sourceCapture(block *ast.BlockStmt, phase string) {
 			}
 			return true
 		})
-	}
+		return false
+	})
 	if len(handlers) != 1 {
 		log.Fatalf("%s responder suite changed: API capture handlers=%d", phase, len(handlers))
 	}
@@ -116,7 +117,7 @@ func sourceCapture(block *ast.BlockStmt, phase string) {
 		}`, phase)), handler.Body.List...)
 }
 
-func freezeGuard(block *ast.BlockStmt, name, expression string) {
+func freezeAssignment(block *ast.BlockStmt, name, expression string) {
 	matches := 0
 	for _, stmt := range block.List {
 		switch node := stmt.(type) {
@@ -135,7 +136,7 @@ func freezeGuard(block *ast.BlockStmt, name, expression string) {
 		}
 	}
 	if matches != 1 {
-		log.Fatalf("expected one clock guard assignment to %s, found %d", name, matches)
+		log.Fatalf("expected one clock assignment to %s, found %d", name, matches)
 	}
 }
 
@@ -189,21 +190,21 @@ func main() {
 		dest = filepath.Join(scanDir, "mysql_greeting_test.go")
 		fset, file = parse(dest)
 		block := body(file, "TestMySQLGreetingSourceAndAdmission")
-		freezeGuard(block, "today", "evidenceClock[:10]")
+		freezeAssignment(block, "today", "evidenceClock[:10]")
 		sourceCapture(block, phase)
 		addClockOverlay(filepath.Join(scanner, "internal/scribe/mysql_greeting.go"), "readMySQLGreeting", out, replace)
 	case "redis":
 		dest = filepath.Join(scanDir, "redis_hello_test.go")
 		fset, file = parse(dest)
 		block := body(file, "TestRedisHelloSourceSubmission")
-		freezeGuard(block, "now", "evidenceClock")
+		freezeAssignment(block, "now", "evidenceClock")
 		sourceCapture(block, phase)
 		addClockOverlay(filepath.Join(scanner, "internal/scribe/redis_hello.go"), "readRedisHello", out, replace)
 	case "sql":
 		dest = filepath.Join(scanDir, "tds_prelogin_build_test.go")
 		fset, file = parse(dest)
 		block := body(file, "TestTDSPreloginBuildCommunityLoopbackAndSourcePayload")
-		freezeGuard(block, "today", "evidenceClock[:10]")
+		freezeAssignment(block, "today", "evidenceClock[:10]")
 		sourceCapture(block, phase)
 		addClockOverlay(filepath.Join(sdk, "capability/tdscap/tds.go"), "method:Function", out, replace)
 	case "nginx":
@@ -227,8 +228,21 @@ func main() {
 		afterAssignment(block, "recs11", `if err == nil { captureEvidence(t, "tls11", ip11, recs11, port11) }`)
 	case "smb":
 		fset, file = parse(filepath.Join(catalog, "scribe/tests/smb-negotiate/smb_profile_policy_test.go"))
-		block := body(file, "TestRegisteredSMBNegotiateCommunityProfilePolicyArgs")
-		afterAssignment(block, "records", `if err == nil { captureEvidence(t, "smb", facts.IP, records, 0) }`)
+		sourceCapture(body(file, "runSerializedScribePhase"), phase)
+	case "tds-policy":
+		fset, file = parse(filepath.Join(catalog, "scribe/tests/database-transport/tds_profile_test.go"))
+		sourceCapture(body(file, "TestDatabaseTransportTDSSavedProfile"), phase)
+	case "esxi":
+		dest = filepath.Join(scanDir, "virtualization_public_build_test.go")
+		fset, file = parse(dest)
+		block := body(file, "TestVirtualizationPublicBuildEndToEndAndCommunityPayload")
+		afterAssignment(block, "vulns", `captureEvidence(t, "esxi", ip7, vulns, int(port7))`)
+		source := filepath.Join(sdk, "capability/vmwarecap/vmware.go")
+		clockSet, clockFile := parse(source)
+		freezeAssignment(body(clockFile, "method:Function"), "observedAt", fixedClock)
+		clockOut := filepath.Join(out, "vmware.go")
+		writeGo(clockSet, clockFile, clockOut)
+		replace[source] = clockOut
 	default:
 		log.Fatalf("unknown scanner phase %s", phase)
 	}

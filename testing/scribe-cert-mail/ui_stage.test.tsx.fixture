@@ -1,0 +1,87 @@
+// Cross-repository certificate and mail UI stage. Copied into
+// sirius-ui/src/components/vulnerability by testing/scribe-cert-mail/run.
+// Renders GET /host/:ip/sources responses recorded by the PostgreSQL stage
+// through the vulnerability page's Host evidence selection and renderer.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FindingEvidence } from "~/components/host/FindingEvidence";
+import { selectHostEvidence } from "./HostEvidence";
+
+const out = process.env.CERT_MAIL_OUT ?? "";
+const read = (name: string) => JSON.parse(readFileSync(join(out, name), "utf8"));
+const ports = read("ports.json") as {
+  tls_primary: number; tls_secondary: number; smtp: number; imap: number; pop3: number;
+  issuer_dn: string; not_after_unix: number;
+};
+const ip = "127.0.0.1";
+const escape = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// One rendered observation item per endpoint, keyed by its endpoint label.
+// Nested lists inside typed fields also render <li>, so split on the item class.
+function observations(html: string): Map<string, string> {
+  const byEndpoint = new Map<string, string>();
+  for (const item of html.split('<li class="rounded border').slice(1)) {
+    const label = /title="Endpoint this source reported the finding on">([^<]+)</.exec(item)?.[1];
+    assert.ok(label, "observation without an endpoint label");
+    assert.ok(!byEndpoint.has(label), `duplicate ${label}`);
+    byEndpoint.set(label, item);
+  }
+  return byEndpoint;
+}
+
+function render(response: unknown, vid: string) {
+  const selected = selectHostEvidence(response as never, ip, vid);
+  assert.ok(selected, `${vid} not selected`);
+  return { selected, html: renderToStaticMarkup(<FindingEvidence finding={selected} initiallyOpen />) };
+}
+
+void test("certificate expiry keeps issuer, validity and observation time on each endpoint after refresh", () => {
+  const second = read("sources-second-endpoint.json");
+  const refreshed = read("sources-refresh.json");
+  const vid = "SCRIBE-CERTIFICATE-CHAIN-EXPIRED";
+  const primary = `tcp/${ports.tls_primary}`;
+  const secondary = `tcp/${ports.tls_secondary}`;
+
+  const byLabel = (finding: ReturnType<typeof render>["selected"]) =>
+    new Map(finding.observations.map((o) => [o.endpoint?.label, JSON.stringify(o)]));
+  const before = byLabel(render(second, vid).selected);
+  const { selected, html } = render(refreshed, vid);
+  assert.deepEqual(selected.sources, ["scribe"]);
+  const after = observations(html);
+  assert.deepEqual([...after.keys()].sort(), [primary, secondary].sort());
+  for (const item of after.values()) {
+    assert.ok(item.includes(escape(ports.issuer_dn)), "issuer_dn");
+    assert.ok(item.includes("not_after_unix") && item.includes(`>${ports.not_after_unix}<`), "not_after_unix");
+    assert.ok(item.includes("observed_at_unix"), "observed_at_unix");
+  }
+  // The refresh changed only the first endpoint's record.
+  const now = byLabel(selected);
+  assert.equal(now.get(secondary), before.get(secondary));
+  assert.ok(before.get(primary) && now.get(primary) !== before.get(primary));
+  // Mail evidence never leaks into the certificate record.
+  assert.doesNotMatch(html, /mail-upgrade-2026|service_role/);
+});
+
+void test("missing mail upgrade keeps protocol, encryption flag and policy on its own VID and port", () => {
+  const refreshed = read("sources-refresh.json");
+  const cases: [string, number, string][] = [
+    ["SCRIBE-MAIL-CAPABILITIES-SMTP-NO-STARTTLS", ports.smtp, "smtp"],
+    ["SCRIBE-MAIL-CAPABILITIES-IMAP-NO-STARTTLS", ports.imap, "imap"],
+    ["SCRIBE-MAIL-CAPABILITIES-POP-NO-STLS", ports.pop3, "pop3"],
+  ];
+  for (const [vid, port, protocol] of cases) {
+    const { html } = render(refreshed, vid);
+    const items = observations(html);
+    assert.deepEqual([...items.keys()], [`tcp/${port}`], vid);
+    const item = items.get(`tcp/${port}`) ?? "";
+    for (const text of [`>${protocol}<`, "encrypted", ">false<", "policy_id", ">mail-upgrade-2026<", "vantage_class", ">loopback<"]) {
+      assert.ok(item.includes(text), `${vid}: ${text}`);
+    }
+    assert.doesNotMatch(item, /issuer_dn|not_after_unix/);
+  }
+});

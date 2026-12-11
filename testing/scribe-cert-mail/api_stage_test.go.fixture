@@ -1,0 +1,273 @@
+package handlers
+
+// Cross-repository certificate and mail stages for the Community API. Copied
+// into sirius-api/handlers by testing/scribe-cert-mail/run; not built here.
+//
+// TestCertMailTemplateStage saves the scan profiles through the real template
+// handlers and writes the stored key/value bytes for the scanner stage.
+// TestCertMailPostgresStage applies the Core migrations (through 013) to a
+// disposable database, replays the scanner's request bodies through
+// POST /host/with-source and records GET /host/:ip/sources after each one.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/SiriusScan/go-api/sirius/migrate"
+	"github.com/SiriusScan/go-api/sirius/postgres"
+	"github.com/gofiber/fiber/v2"
+)
+
+func TestCertMailTemplateStage(t *testing.T) {
+	out := os.Getenv("CERT_MAIL_OUT")
+	if out == "" {
+		t.Fatal("CERT_MAIL_OUT is required")
+	}
+	state := &templateStoreFixture{values: map[string]string{}}
+	app := newTemplateTestApp(state)
+	for _, body := range []string{
+		`{"id":"cert-mail-submission","name":"Certificate and submission mail","type":"custom",
+		  "enabled_scripts":["scribe:certificate-chain","scribe:mail-capabilities"],
+		  "scan_options":{"scan_types":["vulnerability"]},
+		  "scribe_policy_args":{
+		    "certificate-chain":{"policy_id":"corp-tls-2026","vantage_class":"scanner"},
+		    "mail-capabilities":{"require_starttls":true,"policy_id":"mail-upgrade-2026","vantage_class":"loopback","service_role":"submission"}}}`,
+		`{"id":"mail-mailbox","name":"Mailbox upgrade policy","type":"custom",
+		  "enabled_scripts":["scribe:mail-capabilities"],
+		  "scan_options":{"scan_types":["vulnerability"]},
+		  "scribe_policy_args":{"mail-capabilities":{"require_starttls":true,"policy_id":"mail-upgrade-2026","vantage_class":"loopback"}}}`,
+		// Scalar-valid envelopes the API stores; the scanner must refuse them
+		// against the module manifest before any connection.
+		`{"id":"forged-mail-evidence","name":"Forged mail evidence","type":"custom",
+		  "enabled_scripts":["scribe:mail-capabilities"],"scan_options":{"scan_types":["vulnerability"]},
+		  "scribe_policy_args":{"mail-capabilities":{"encrypted":false,"upgrade_offered":false}}}`,
+		`{"id":"forged-cert-evidence","name":"Forged certificate evidence","type":"custom",
+		  "enabled_scripts":["scribe:certificate-chain"],"scan_options":{"scan_types":["vulnerability"]},
+		  "scribe_policy_args":{"certificate-chain":{"not_after_unix":1,"issuer_dn":"CN=forged"}}}`,
+	} {
+		requestTemplate(t, app, http.MethodPost, "/templates/", body, http.StatusCreated, nil)
+	}
+	var got Template
+	requestTemplate(t, app, http.MethodGet, "/templates/mail-mailbox", "", http.StatusOK, &got)
+	if string(got.ScribePolicyArgs["mail-capabilities"]["require_starttls"]) != "true" {
+		t.Fatalf("policy arguments lost their JSON types: %v", got.ScribePolicyArgs)
+	}
+	b, err := json.MarshalIndent(state.values, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "templates.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type certMailRow struct {
+	VID              string    `json:"VID"`
+	Source           string    `json:"source"`
+	EndpointProtocol string    `json:"endpoint_protocol"`
+	EndpointPort     int       `json:"endpoint_port"`
+	Port             *int      `json:"port"`
+	FirstSeen        time.Time `json:"first_seen"`
+	LastSeen         time.Time `json:"last_seen"`
+	Finding          *struct {
+		Metadata map[string]any `json:"metadata"`
+	} `json:"finding"`
+}
+
+func (r certMailRow) fields() map[string]any {
+	if r.Finding == nil {
+		return nil
+	}
+	fm, _ := r.Finding.Metadata["finding_metadata"].(map[string]any)
+	return fm
+}
+
+func TestCertMailPostgresStage(t *testing.T) {
+	out := os.Getenv("CERT_MAIL_OUT")
+	if out == "" {
+		t.Fatal("CERT_MAIL_OUT is required")
+	}
+	db := postgres.GetDB()
+	if db == nil {
+		t.Fatalf("database: %v", postgres.GetConnectionError())
+	}
+	if err := migrate.Up(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	var applied int64
+	if err := db.Raw(`SELECT COUNT(1) FROM schema_migrations_core WHERE version = '013_host_vulnerability_endpoint'`).Scan(&applied).Error; err != nil || applied != 1 {
+		t.Fatalf("migration 013 applied=%d err=%v", applied, err)
+	}
+	var existing int64
+	if err := db.Raw(`SELECT COUNT(1) FROM hosts WHERE ip = '127.0.0.1'`).Scan(&existing).Error; err != nil || existing != 0 {
+		t.Fatalf("use a new disposable database (existing=%d err=%v)", existing, err)
+	}
+
+	var ports struct {
+		TLSPrimary   int    `json:"tls_primary"`
+		TLSSecondary int    `json:"tls_secondary"`
+		SMTP         int    `json:"smtp"`
+		IMAP         int    `json:"imap"`
+		POP3         int    `json:"pop3"`
+		Issuer       string `json:"issuer_dn"`
+		NotAfterUnix int64  `json:"not_after_unix"`
+	}
+	var reports []struct {
+		Name string          `json:"name"`
+		Body json.RawMessage `json:"body"`
+	}
+	for name, v := range map[string]any{"ports.json": &ports, "reports.json": &reports} {
+		b, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := fiber.New()
+	app.Post("/host/with-source", AddHostWithSource)
+	app.Get("/host/:id/sources", GetHostWithSources)
+	sources := func() ([]certMailRow, []byte) {
+		t.Helper()
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/host/127.0.0.1/sources", nil), 10000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("sources status %d: %s", resp.StatusCode, b)
+		}
+		var body struct {
+			Rows []certMailRow `json:"vulnerability_sources"`
+		}
+		if err := json.Unmarshal(b, &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Rows, b
+	}
+	byEndpoint := func(rows []certMailRow) map[string]certMailRow {
+		m := map[string]certMailRow{}
+		for _, r := range rows {
+			key := fmt.Sprintf("%s|%s/%d", r.VID, r.EndpointProtocol, r.EndpointPort)
+			if _, dup := m[key]; dup {
+				t.Fatalf("duplicate observation %s", key)
+			}
+			if r.Source != "scribe" {
+				t.Fatalf("unexpected source %+v", r)
+			}
+			// The typed snapshot must belong to the row's own endpoint.
+			if meta := r.Finding; meta == nil || meta.Metadata["port"] != float64(r.EndpointPort) || meta.Metadata["protocol"] != r.EndpointProtocol {
+				t.Fatalf("%s snapshot endpoint mismatch: %#v", key, r.Finding)
+			}
+			m[key] = r
+		}
+		return m
+	}
+	ep := func(vid string, port int) string { return fmt.Sprintf("%s|tcp/%d", vid, port) }
+	observed := func(r certMailRow) float64 { v, _ := r.fields()["observed_at_unix"].(float64); return v }
+
+	post := map[string]map[string]certMailRow{}
+	for _, report := range reports {
+		req := httptest.NewRequest(http.MethodPost, "/host/with-source", bytes.NewReader(report.Body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req, 30000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", report.Name, resp.StatusCode, b)
+		}
+		rows, raw := sources()
+		post[report.Name] = byEndpoint(rows)
+		if err := os.WriteFile(filepath.Join(out, "sources-"+report.Name+".json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	expired := "SCRIBE-CERTIFICATE-CHAIN-EXPIRED"
+	smtpPolicy := "SCRIBE-MAIL-CAPABILITIES-SMTP-NO-STARTTLS"
+	first, second, refresh := post["initial"], post["second-endpoint"], post["refresh"]
+	a0, a1 := first[ep(expired, ports.TLSPrimary)], second[ep(expired, ports.TLSPrimary)]
+	c1 := second[ep(expired, ports.TLSSecondary)]
+	if a0.VID == "" || a1.VID == "" || c1.VID == "" {
+		t.Fatalf("second endpoint did not preserve the first: %v", keys(second))
+	}
+	if observed(a1) != observed(a0) || !a1.LastSeen.Equal(a0.LastSeen) {
+		t.Fatalf("second endpoint rewrote the first: before=%+v after=%+v", a0, a1)
+	}
+	a2, c2 := refresh[ep(expired, ports.TLSPrimary)], refresh[ep(expired, ports.TLSSecondary)]
+	if observed(a2) <= observed(a1) || !a2.FirstSeen.Equal(a0.FirstSeen) || !a2.LastSeen.After(a1.LastSeen) {
+		t.Fatalf("refresh did not update the first endpoint in place: before=%+v after=%+v", a1, a2)
+	}
+	if observed(c2) != observed(c1) || !c2.LastSeen.Equal(c1.LastSeen) {
+		t.Fatalf("refresh of the first endpoint changed the second: before=%+v after=%+v", c1, c2)
+	}
+	if n := countVID(refresh, expired); n != 2 {
+		t.Fatalf("%s observations after refresh = %d", expired, n)
+	}
+	for _, r := range []certMailRow{a2, c2} {
+		leaf, _ := r.fields()["leaf"].(map[string]any)
+		if leaf["issuer_dn"] != ports.Issuer || leaf["not_after_unix"] != float64(ports.NotAfterUnix) {
+			t.Fatalf("certificate fields on %s/%d: %#v", r.EndpointProtocol, r.EndpointPort, r.fields())
+		}
+	}
+
+	s0, s2 := first[ep(smtpPolicy, ports.SMTP)], refresh[ep(smtpPolicy, ports.SMTP)]
+	if f := s2.fields(); f["protocol"] != "smtp" || f["encrypted"] != false || f["policy_id"] != "mail-upgrade-2026" ||
+		f["service_role"] != "submission" || observed(s2) <= observed(s0) {
+		t.Fatalf("mail policy fields after refresh: before=%#v after=%#v", s0.fields(), f)
+	}
+	for vid, port := range map[string]int{
+		"SCRIBE-MAIL-CAPABILITIES-SMTP-CLEAR-AUTH": ports.SMTP,
+		smtpPolicy: ports.SMTP,
+		"SCRIBE-MAIL-CAPABILITIES-IMAP-CLEAR-AUTH":  ports.IMAP,
+		"SCRIBE-MAIL-CAPABILITIES-IMAP-NO-STARTTLS": ports.IMAP,
+		"SCRIBE-MAIL-CAPABILITIES-POP-CLEAR-AUTH":   ports.POP3,
+		"SCRIBE-MAIL-CAPABILITIES-POP-NO-STLS":      ports.POP3,
+	} {
+		r, ok := refresh[ep(vid, port)]
+		if !ok || r.fields()["encrypted"] != false {
+			t.Fatalf("%s on tcp/%d: %+v", vid, port, r)
+		}
+		if n := countVID(refresh, vid); n != 1 {
+			t.Fatalf("%s observations = %d", vid, n)
+		}
+	}
+	if n := len(refresh); n != 8 {
+		t.Fatalf("observations after refresh = %d: %v", n, keys(refresh))
+	}
+}
+
+func countVID(rows map[string]certMailRow, vid string) int {
+	n := 0
+	for _, r := range rows {
+		if r.VID == vid {
+			n++
+		}
+	}
+	return n
+}
+
+func keys(rows map[string]certMailRow) []string {
+	out := make([]string, 0, len(rows))
+	for k := range rows {
+		out = append(out, k)
+	}
+	return out
+}

@@ -1,0 +1,331 @@
+package scan
+
+// Cross-repository certificate and mail stage. Copied into app-scanner's
+// internal/scan package by testing/scribe-cert-mail/run; not built in Sirius.
+//
+// Input: profiles saved through the Community template API (stage 1) as the
+// raw key/value bytes app-scanner reads. Output: the exact source-aware
+// request bodies runScribePhase POSTs, one file per scan, plus the loopback
+// ports the API and UI stages assert against.
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SiriusScan/app-scanner/internal/scribe"
+	"github.com/SiriusScan/go-api/sirius"
+	"github.com/SiriusScan/scribe/capability/tlscap"
+)
+
+const (
+	certMailIssuerCN = "Cert Mail Integration Root"
+	certMailCertPol  = "corp-tls-2026"
+	certMailMailPol  = "mail-upgrade-2026"
+)
+
+func certMailListen(t *testing.T, cfg *tls.Config, handler func(net.Conn)) int {
+	t.Helper()
+	var ln net.Listener
+	var err error
+	if cfg != nil {
+		ln, err = tls.Listen("tcp", "127.0.0.1:0", cfg)
+	} else {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Add(1)
+			go func(conn net.Conn) {
+				defer wg.Done()
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+				handler(conn)
+			}(c)
+		}
+	}()
+	t.Cleanup(func() { _ = ln.Close(); wg.Wait() })
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// Mail replies follow app-scanner#41's loopback fixtures and
+// sirius-scripts#23's verify.py handlers: no STARTTLS/STLS, cleartext auth.
+func certMailLine(c net.Conn, greeting, reply string) {
+	_, _ = io.WriteString(c, greeting)
+	r := bufio.NewReader(c)
+	if _, err := r.ReadString('\n'); err != nil {
+		return
+	}
+	_, _ = io.WriteString(c, reply)
+	_, _ = r.ReadString('\n')
+}
+
+type certMailPorts struct {
+	TLSPrimary   int    `json:"tls_primary"`
+	TLSSecondary int    `json:"tls_secondary"`
+	SMTP         int    `json:"smtp"`
+	IMAP         int    `json:"imap"`
+	POP3         int    `json:"pop3"`
+	Issuer       string `json:"issuer_dn"`
+	NotAfterUnix int64  `json:"not_after_unix"`
+}
+
+func TestCertMailScannerStage(t *testing.T) {
+	t.Setenv("SIRIUS_API_KEY_FILE", "")
+	t.Setenv("SIRIUS_API_KEY", "fixture-key")
+	catalogRoot, templatesFile, out := os.Getenv("CERT_MAIL_CATALOG"), os.Getenv("CERT_MAIL_TEMPLATES"), os.Getenv("CERT_MAIL_OUT")
+	if catalogRoot == "" || templatesFile == "" || out == "" {
+		t.Fatal("CERT_MAIL_CATALOG, CERT_MAIL_TEMPLATES and CERT_MAIL_OUT are required")
+	}
+	ctx := context.Background()
+
+	// Expired leaf issued by a fixture root; the root is the host-injected
+	// trust anchor, so trust is evaluated locally with no remote lookups.
+	now := time.Now().UTC().Truncate(time.Second)
+	rootKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rootTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: certMailIssuerCN, Organization: []string{"Sirius Fixture"}},
+		NotBefore: now.Add(-72 * time.Hour), NotAfter: now.Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTmpl, rootTmpl, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := x509.ParseCertificate(rootDER)
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	notAfter := now.Add(-2 * time.Hour)
+	leafDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2),
+		Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore: now.Add(-48 * time.Hour), NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, root, &leafKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER, rootDER}, PrivateKey: leafKey}}}
+	handshake := func(c net.Conn) { _ = c.(*tls.Conn).Handshake() }
+	ports := certMailPorts{
+		TLSPrimary:   certMailListen(t, tlsCfg, handshake),
+		TLSSecondary: certMailListen(t, tlsCfg, handshake),
+		SMTP: certMailListen(t, nil, func(c net.Conn) {
+			certMailLine(c, "220 submit.example.test ESMTP\r\n", "250-submit.example.test\r\n250-SIZE 10485760\r\n250 AUTH PLAIN LOGIN\r\n")
+		}),
+		IMAP: certMailListen(t, nil, func(c net.Conn) {
+			certMailLine(c, "* OK IMAP4rev1 ready\r\n", "* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\nA001 OK CAPABILITY completed\r\n")
+		}),
+		POP3: certMailListen(t, nil, func(c net.Conn) {
+			certMailLine(c, "+OK POP3 ready\r\n", "+OK Capability list follows\r\nUSER\r\nSASL PLAIN\r\n.\r\n")
+		}),
+		Issuer:       root.Subject.String(),
+		NotAfterUnix: notAfter.Unix(),
+	}
+
+	// Saved profiles exactly as the Community API stored them.
+	raw, err := os.ReadFile(templatesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]string
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	kv := &fakeKVStore{data: stored}
+	templates := NewTemplateManager(kv)
+
+	catalog := scribe.NewCatalog(catalogRoot, nil)
+	if err := catalog.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := scribe.NewRunner(catalog, scribe.Options{TLSCertOptions: tlscap.Options{
+		Timeout: 2 * time.Second, TrustStoreID: "fixture-root-2026", RootCerts: []*x509.Certificate{root}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	runtime := &scribeRuntime{catalog: catalog, runner: runner}
+
+	var mu sync.Mutex
+	var bodies [][]byte
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil || r.URL.Path != "/host/with-source" || r.Header.Get("X-API-Key") != "fixture-key" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		bodies = append(bodies, b)
+		mu.Unlock()
+	}))
+	defer api.Close()
+
+	scan := func(scanID, templateID string, open ...int) (SourcedHostRequest, []byte) {
+		t.Helper()
+		plan, err := resolveScanPlanWithModules(ctx, ScanOptions{TemplateID: templateID}, templates.GetTemplate, runtime, nil)
+		if err != nil {
+			t.Fatalf("admit %s: %v", templateID, err)
+		}
+		kv.SetValue(ctx, "scan:"+scanID, encodeTestScan(t, activeTestScan(scanID, 1)))
+		sctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		sm := &ScanManager{ctx: sctx, cancel: cancel, currentScanID: scanID, apiBaseURL: api.URL, apiHTTPClient: api.Client(),
+			scanUpdater: &ScanUpdater{kvStore: kv, keyed: true}, kvStore: kv, logger: &memoryScanLogger{}, scribe: runtime}
+		sm.admittedScanPlan = plan
+		host := sirius.Host{IP: "127.0.0.1"}
+		for _, p := range open {
+			host.Ports = append(host.Ports, sirius.Port{Number: p, Protocol: "tcp", State: "open"})
+		}
+		mu.Lock()
+		before := len(bodies)
+		mu.Unlock()
+		reports := inventoryReportTally{}
+		sm.forHostPorts("").runScribePhase(sctx, "127.0.0.1", host, nil, nil, &reports)
+		mu.Lock()
+		defer mu.Unlock()
+		if len(bodies) != before+1 {
+			t.Fatalf("%s: submissions = %d", scanID, len(bodies)-before)
+		}
+		var req SourcedHostRequest
+		if err := json.Unmarshal(bodies[before], &req); err != nil {
+			t.Fatal(err)
+		}
+		return req, bodies[before]
+	}
+
+	type want struct {
+		vid  string
+		port int
+	}
+	check := func(name string, req SourcedHostRequest, wants []want, absent ...string) {
+		t.Helper()
+		got := map[string]sirius.Vulnerability{}
+		for _, v := range req.Host.Vulnerabilities {
+			port, _ := v.Metadata["port"].(float64)
+			got[fmt.Sprintf("%s@%d", v.VID, int(port))] = v
+		}
+		keys := make([]string, 0, len(got))
+		for k := range got {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		t.Logf("%s mapped %s", name, strings.Join(keys, ", "))
+		if req.Source.Name != scribe.SourceName {
+			t.Fatalf("%s: source %+v", name, req.Source)
+		}
+		for _, w := range wants {
+			v, ok := got[fmt.Sprintf("%s@%d", w.vid, w.port)]
+			if !ok {
+				t.Fatalf("%s: missing %s on tcp/%d", name, w.vid, w.port)
+			}
+			fm, _ := v.Metadata["finding_metadata"].(map[string]any)
+			if proto, _ := v.Metadata["protocol"].(string); proto != "tcp" || fm == nil {
+				t.Fatalf("%s: %s endpoint/metadata %#v", name, w.vid, v.Metadata)
+			}
+			if _, ok := fm["observed_at_unix"].(float64); !ok {
+				t.Fatalf("%s: %s lacks observed_at_unix: %#v", name, w.vid, fm)
+			}
+			switch {
+			case strings.HasPrefix(w.vid, "SCRIBE-CERTIFICATE-CHAIN-"):
+				leaf, _ := fm["leaf"].(map[string]any)
+				if leaf["issuer_dn"] != ports.Issuer || leaf["not_after_unix"] != float64(ports.NotAfterUnix) {
+					t.Fatalf("%s: %s leaf %#v", name, w.vid, leaf)
+				}
+			case strings.HasPrefix(w.vid, "SCRIBE-MAIL-CAPABILITIES-"):
+				if fm["encrypted"] != false || fm["upgrade_offered"] != false {
+					t.Fatalf("%s: %s transport %#v", name, w.vid, fm)
+				}
+				if strings.Contains(w.vid, "-NO-") && (fm["policy_id"] != certMailMailPol || fm["vantage_class"] != "loopback" || fm["policy_match"] != true) {
+					t.Fatalf("%s: %s policy %#v", name, w.vid, fm)
+				}
+			}
+		}
+		for _, a := range absent {
+			for k := range got {
+				if strings.HasPrefix(k, a+"@") {
+					t.Fatalf("%s: unexpected %s", name, k)
+				}
+			}
+		}
+	}
+
+	type capture struct {
+		Name string          `json:"name"`
+		Body json.RawMessage `json:"body"`
+	}
+	var captures []capture
+	keep := func(name string, b []byte) { captures = append(captures, capture{name, append([]byte(nil), b...)}) }
+
+	// 1. Submission profile: expired cert on the primary TLS endpoint and a
+	// submission listener without STARTTLS.
+	req, b := scan("cm-1", "cert-mail-submission", ports.TLSPrimary, ports.SMTP)
+	check("initial", req, []want{{"SCRIBE-CERTIFICATE-CHAIN-EXPIRED", ports.TLSPrimary},
+		{"SCRIBE-MAIL-CAPABILITIES-SMTP-CLEAR-AUTH", ports.SMTP}, {"SCRIBE-MAIL-CAPABILITIES-SMTP-NO-STARTTLS", ports.SMTP}})
+	keep("initial", b)
+
+	// 2. Mailbox profile (no service_role): IMAP and POP3 upgrade policy.
+	// The same SMTP listener keeps clear-auth but its upgrade policy is
+	// unknown without the submission role, so it must not be reported.
+	req, b = scan("cm-2", "mail-mailbox", ports.IMAP, ports.POP3, ports.SMTP)
+	check("mailbox", req, []want{{"SCRIBE-MAIL-CAPABILITIES-IMAP-CLEAR-AUTH", ports.IMAP}, {"SCRIBE-MAIL-CAPABILITIES-IMAP-NO-STARTTLS", ports.IMAP},
+		{"SCRIBE-MAIL-CAPABILITIES-POP-CLEAR-AUTH", ports.POP3}, {"SCRIBE-MAIL-CAPABILITIES-POP-NO-STLS", ports.POP3},
+		{"SCRIBE-MAIL-CAPABILITIES-SMTP-CLEAR-AUTH", ports.SMTP}}, "SCRIBE-MAIL-CAPABILITIES-SMTP-NO-STARTTLS")
+	keep("mailbox", b)
+
+	// 3. Second TLS endpoint with the same VID.
+	req, b = scan("cm-3", "cert-mail-submission", ports.TLSSecondary)
+	check("second-endpoint", req, []want{{"SCRIBE-CERTIFICATE-CHAIN-EXPIRED", ports.TLSSecondary}})
+	keep("second-endpoint", b)
+
+	// 4. Refresh of the first endpoint and the submission listener after the
+	// observation clock advances.
+	time.Sleep(1100 * time.Millisecond)
+	req, b = scan("cm-4", "cert-mail-submission", ports.TLSPrimary, ports.SMTP)
+	check("refresh", req, []want{{"SCRIBE-CERTIFICATE-CHAIN-EXPIRED", ports.TLSPrimary}, {"SCRIBE-MAIL-CAPABILITIES-SMTP-NO-STARTTLS", ports.SMTP}})
+	keep("refresh", b)
+
+	// Admission: undeclared or evidence-shaped policy arguments never reach a module.
+	for _, id := range []string{"forged-mail-evidence", "forged-cert-evidence"} {
+		if _, err := resolveScanPlanWithModules(ctx, ScanOptions{TemplateID: id}, templates.GetTemplate, runtime, nil); err == nil {
+			t.Fatalf("profile %s was admitted", id)
+		}
+	}
+
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]any{"ports.json": ports, "reports.json": captures} {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

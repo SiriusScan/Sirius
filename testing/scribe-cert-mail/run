@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Disposable, opt-in cross-repository certificate and mail integration test.
+# See README.md. Nothing here touches the source checkout or an existing DB.
+set -euo pipefail
+
+fixture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+work=$(cd -- "$(mktemp -d)" && pwd -P)  # physical path: go -overlay keys must match
+container_id=""
+cleanup() {
+  if [[ -n "$container_id" ]]; then docker stop "$container_id" >/dev/null 2>&1 || true; fi
+  if [[ "${CERT_MAIL_KEEP:-}" == 1 ]]; then echo "kept $work"; else rm -rf -- "$work"; fi
+}
+trap cleanup EXIT
+
+# Immutable open-PR heads. Update only after reviewing compatibility; once a
+# PR merges, replace its pair with the merge commit on main.
+scribe_tls=f73a88abb1418131f28ec7b4dbda1f1948f63479          # scribe#31
+scribe_mail=180b894faf264c864a412da19e67aaff446f55ab         # scribe#32
+scanner_policy=a0d2da11bdee8c68cd3fa4317e6d3984ac20bf1e      # app-scanner#33
+scanner_tls=f45f809091614b9b1ed2ca070a1ec41d249b85df         # app-scanner#39
+scanner_mail=2880354a7aace1fe25cab526d2872149336590b7        # app-scanner#41
+scripts_cert=1278308071d490b3b312ba6c9aa8e1e2562cd5e6        # sirius-scripts#20
+scripts_mail=b1bc2101d8a977e16b5b9348c650c8bb037f2bd6        # sirius-scripts#23
+goapi_endpoint=09118233f31f7df143c55adc241deb149ee81497      # go-api#41 (migration 013)
+sirius_profiles=0191a5e41238f318d90c0a35999db7729f727d63     # Sirius#231
+sirius_evidence=b7fa37f0c2420c17df37fdf1391ef2e82bb0a76b     # Sirius#232
+sirius_endpoints=ce2c382ea0c97e597f68321d307e32c6a287b030    # Sirius#233
+
+# Fixed identity and clock so the integration merge commits are reproducible.
+export GIT_AUTHOR_NAME="Sirius integration fixture" GIT_AUTHOR_EMAIL="fixture@invalid"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+export GIT_AUTHOR_DATE="2026-12-11T00:00:00Z" GIT_COMMITTER_DATE="2026-12-11T00:00:00Z"
+
+checkout() { # repo dir first-commit
+  git clone --quiet --no-checkout "https://github.com/SiriusScan/$1.git" "$work/$2"
+  git -C "$work/$2" fetch --quiet origin "$3"
+  git -C "$work/$2" -c advice.detachedHead=false checkout --quiet "$3"
+}
+merge() { # dir commit [resolver]
+  git -C "$work/$1" fetch --quiet origin "$2"
+  if ! git -C "$work/$1" merge --quiet --no-ff --no-edit "$2" >/dev/null 2>&1; then
+    [[ -n "${3:-}" ]] || { echo "unexpected conflict merging $2 into $1" >&2; exit 1; }
+    python3 -I "$fixture_dir/resolve.py" "$3" "$work/$1"
+    git -C "$work/$1" add -A
+    git -C "$work/$1" commit --quiet --no-edit
+  elif [[ -n "${3:-}" ]]; then
+    echo "expected a conflict merging $2 into $1; review resolve.py" >&2; exit 1
+  fi
+}
+
+checkout scribe scribe "$scribe_tls"
+merge scribe "$scribe_mail" scribe
+checkout app-scanner scanner "$scanner_policy"
+merge scanner "$scanner_tls"
+merge scanner "$scanner_mail" app-scanner
+checkout sirius-scripts scripts "$scripts_cert"
+merge scripts "$scripts_mail"
+checkout go-api go-api "$goapi_endpoint"
+checkout Sirius sirius "$sirius_profiles"
+merge sirius "$sirius_evidence"
+merge sirius "$sirius_endpoints"
+
+cat > "$work/scanner.work" <<EOF
+go 1.24.1
+
+use (
+	$work/scanner
+	$work/scribe
+)
+EOF
+cat > "$work/api.work" <<EOF
+go 1.24.1
+
+use (
+	$work/sirius/sirius-api
+	$work/go-api
+)
+EOF
+
+echo "integration revisions (fixed merge identity and date):"
+for d in scribe scanner scripts go-api sirius; do
+  printf '  %-8s commit %s tree %s\n' "$d" "$(git -C "$work/$d" rev-parse HEAD)" "$(git -C "$work/$d" rev-parse 'HEAD^{tree}')"
+done
+
+# Disposable PostgreSQL: an empty database supplied by the caller, or a
+# throwaway postgres:16 container on a random loopback port.
+if [[ -n "${CERT_MAIL_DB_PORT:-}" ]]; then
+  db_host=${CERT_MAIL_DB_HOST:-127.0.0.1} db_port=$CERT_MAIL_DB_PORT
+  db_user=${CERT_MAIL_DB_USER:-postgres} db_pass=${CERT_MAIL_DB_PASSWORD:-} db_name=${CERT_MAIL_DB_NAME:-sirius}
+else
+  container_id=$(docker run -d --rm -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=sirius -p 127.0.0.1::5432 postgres:16)
+  for attempt in {1..30}; do
+    if docker exec "$container_id" pg_isready -U postgres >/dev/null 2>&1; then break; fi
+    if [[ "$attempt" == 30 ]]; then echo 'Postgres did not become ready' >&2; exit 1; fi
+    sleep 1
+  done
+  db_host=127.0.0.1 db_port=$(docker port "$container_id" 5432/tcp | sed 's/.*://')
+  db_user=postgres db_pass="" db_name=sirius
+fi
+db_env=(DB_HOST="$db_host" DB_PORT="$db_port" DB_USER="$db_user" DB_PASSWORD="$db_pass" DB_NAME="$db_name"
+  DB_SSLMODE=disable SIRIUS_SCHEMA_AUTO_MIGRATE=false SIRIUS_SCHEMA_FORCE_RESET=false)
+no_db=(DB_HOST=127.0.0.1 DB_PORT=1)
+out="$work/out"
+mkdir -p "$out"
+
+
+echo "== stage 1: save profiles through the Community template API"
+api_overlay="$work/api-overlay.json"
+printf '{"Replace":{"%s":"%s"}}' "$work/sirius/sirius-api/handlers/zz_cert_mail_stage_test.go" \
+  "$fixture_dir/api_stage_test.go.fixture" > "$api_overlay"
+(cd "$work/sirius/sirius-api" && env "${no_db[@]}" GOWORK="$work/api.work" CERT_MAIL_OUT="$out" \
+  go test -overlay "$api_overlay" -count=1 -run '^TestCertMailTemplateStage$' ./handlers)
+
+echo "== stage 2: admit saved profiles and scan loopback certificate and mail listeners"
+scanner_overlay="$work/scanner-overlay.json"
+printf '{"Replace":{"%s":"%s"}}' "$work/scanner/internal/scan/zz_cert_mail_stage_test.go" \
+  "$fixture_dir/scanner_stage_test.go.fixture" > "$scanner_overlay"
+(cd "$work/scanner" && env "${no_db[@]}" GOWORK="$work/scanner.work" CERT_MAIL_OUT="$out" \
+  CERT_MAIL_TEMPLATES="$out/templates.json" CERT_MAIL_CATALOG="$work/scripts" \
+  go test -race -overlay "$scanner_overlay" -count=1 -run '^TestCertMailScannerStage$' -v ./internal/scan | grep -E '^(---|    zz_|ok|FAIL|PASS)')
+
+echo "== stage 3: ingest through the Community API into PostgreSQL with Core migrations through 013"
+(cd "$work/sirius/sirius-api" && env "${db_env[@]}" GOWORK="$work/api.work" CERT_MAIL_OUT="$out" \
+  go test -race -overlay "$api_overlay" -count=1 -run '^TestCertMailPostgresStage$' ./handlers)
+
+echo "== stage 4: render recorded host sources in the vulnerability detail view"
+(
+  cd "$work/sirius/sirius-ui"
+  npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
+  if [[ "${CERT_MAIL_SUITES:-}" == 1 ]]; then
+    npx prisma generate >/dev/null && npm rebuild bcrypt >/dev/null && npm run -s test:scribe-modules
+  fi
+  cp "$fixture_dir/ui_stage.test.tsx.fixture" src/components/vulnerability/zz-cert-mail.integration.test.tsx
+  CERT_MAIL_OUT="$out" npx tsx --test src/components/vulnerability/zz-cert-mail.integration.test.tsx
+)
+
+# Repository suites on the same combined revisions. go-api's own database
+# suites run last because they leave rows in the disposable database.
+if [[ "${CERT_MAIL_SUITES:-}" == 1 ]]; then
+  echo "== combined repository suites"
+  (cd "$work/scribe" && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./...)
+  # -short skips app-scanner's NSE test that scans an external host.
+  (cd "$work/scanner" && env "${no_db[@]}" GOWORK="$work/scanner.work" go test -short -race -count=1 \
+    ./internal/scribe/... ./internal/scan/... ./modules/nmap/...)
+  (cd "$work/sirius/sirius-api" && env "${no_db[@]}" GOWORK="$work/api.work" go test -count=1 ./handlers/...)
+  dsn="host=$db_host port=$db_port user=$db_user password=$db_pass dbname=$db_name sslmode=disable"
+  (cd "$work/go-api" && env "${no_db[@]}" GOWORK=off SIRIUS_AGGREGATION_TEST_DSN="$dsn" SIRIUS_FINDING_TEST_DSN="$dsn" \
+    SIRIUS_PORT_TEST_DSN="$dsn" SIRIUS_REPORT_TEST_DSN="$dsn" go test -short -count=1 -p=1 ./sirius/host ./sirius/migrate)
+fi
+echo "certificate and mail integration passed"

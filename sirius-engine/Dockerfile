@@ -173,7 +173,7 @@ RUN sed -i "s|deb.debian.org/debian-security|archive.debian.org/debian-security|
 #     CI fallback, and SHA-AUDIT-2026-04.md (or its successor) in one PR.
 #
 # Audit doc: documentation/dev-notes/SHA-AUDIT-2026-04.md
-ARG GO_API_COMMIT_SHA=18f26a4cacb098975791be91d13f2a88eca546b1
+ARG GO_API_COMMIT_SHA=09118233f31f7df143c55adc241deb149ee81497
 ARG APP_SCANNER_COMMIT_SHA=68fbaa435b2b99af8f52883793819b952f48002f
 ARG APP_TERMINAL_COMMIT_SHA=55d76dc405e6c2d49ae39222705d5fa24a4343c0
 ARG SIRIUS_NSE_COMMIT_SHA=b4a6590d9c6c8ba0b9ca2f55bf2550f52c4a162c

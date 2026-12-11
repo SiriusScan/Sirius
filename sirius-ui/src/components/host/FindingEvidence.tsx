@@ -174,6 +174,14 @@ export function FindingEvidence({ finding }: { finding: DeduplicatedVulnerabilit
               ) : (
                 <span className="text-xs text-gray-400">Unknown source</span>
               )}
+              {observation.endpoint && (
+                <span
+                  className="rounded bg-gray-800 px-1.5 py-0.5 font-mono text-xs text-gray-200"
+                  title="Endpoint this source reported the finding on"
+                >
+                  {observation.endpoint.label}
+                </span>
+              )}
               {observation.version && (
                 <span className="text-xs text-gray-400">{observation.version}</span>
               )}
@@ -191,7 +199,7 @@ export function FindingEvidence({ finding }: { finding: DeduplicatedVulnerabilit
                   ? "Unknown"
                   : `${Math.round(observation.confidence * 100)}%`}
               </dd>
-              {observation.port !== undefined && (
+              {!observation.endpoint && observation.port !== undefined && (
                 <>
                   <dt className="text-gray-400">Port</dt>
                   <dd>{observation.port}</dd>

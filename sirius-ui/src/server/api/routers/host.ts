@@ -336,6 +336,12 @@ export type VulnerabilityWithSource = {
   port?: number;
   service_info?: string;
   notes?: string;
+  /**
+   * Endpoint of this observation (go-api migration 013). The same VID and
+   * source repeat once per endpoint; "" / 0 is host-level. Absent from older APIs.
+   */
+  endpoint_protocol?: string;
+  endpoint_port?: number;
 };
 
 export type PortWithSource = {

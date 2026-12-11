@@ -76,6 +76,14 @@ export interface HostFindingSnapshot {
   scribe?: ScribeFindingDetails;
 }
 
+export interface HostFindingEndpoint {
+  /** tcp, udp or sctp; undefined when the scanner did not report one. */
+  protocol?: string;
+  port: number;
+  /** Display label such as "tcp/443", or "port 443" without a protocol. */
+  label: string;
+}
+
 export interface HostFindingObservation {
   key: string;
   source?: string;
@@ -84,6 +92,8 @@ export interface HostFindingObservation {
   lastSeen?: string;
   status?: string;
   confidence?: number;
+  /** Reported endpoint; absent for host-level and legacy observations. */
+  endpoint?: HostFindingEndpoint;
   port?: number;
   serviceInfo?: string;
   notes?: string;

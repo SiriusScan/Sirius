@@ -310,11 +310,15 @@ func GetHostVulnerabilitySeverityCounts(c *fiber.Ctx) error {
 func GetAllVulnerabilities(c *fiber.Ctx) error {
 	db := postgres.GetDB()
 	var rows []host.VulnerabilitySummary
+	// go-api migration 013 stores one row per reported endpoint. Count each
+	// (host, source) once so endpoints do not inflate host_count; this keeps
+	// the value this endpoint returned before endpoint-scoped observations.
+	const hostSourceCount = "COUNT(DISTINCT (host_vulnerabilities.host_id, host_vulnerabilities.source)) FILTER (WHERE host_vulnerabilities.host_id IS NOT NULL)"
 	err := db.Model(&models.Vulnerability{}).
-		Select("vulnerabilities.v_id, vulnerabilities.title, vulnerabilities.description, vulnerabilities.risk_score, count(host_vulnerabilities.host_id) as host_count").
+		Select("vulnerabilities.v_id, vulnerabilities.title, vulnerabilities.description, vulnerabilities.risk_score, " + hostSourceCount + " as host_count").
 		Joins("LEFT JOIN host_vulnerabilities ON host_vulnerabilities.vulnerability_id = vulnerabilities.id").
 		Group("vulnerabilities.id").
-		Having("count(host_vulnerabilities.host_id) > 0").
+		Having(hostSourceCount + " > 0").
 		Scan(&rows).Error
 	if err != nil {
 		slog.Error("GetAllVulnerabilities failed", "error", err)

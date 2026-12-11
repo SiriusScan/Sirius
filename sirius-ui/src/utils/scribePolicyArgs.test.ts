@@ -73,6 +73,14 @@ const manifest = JSON.stringify({
     },
     "http-title": { id: "http-title", path: "scribe/http-title.lua", sha256: "d".repeat(64) },
   },
+  // What a scanner with cookie-name, dns-name and dnssec-ds admission publishes.
+  // The regex declaration is absent: admission cannot decode it.
+  admitted_policy_args: {
+    "tls-negotiation": ["endpoint_ip", "endpoint_port", "min_tls_version", "policy_id", "sni", "vantage_class"],
+    "mail-capabilities": ["policy_id", "require_starttls", "service_role"],
+    "http-cookie-policy": ["require_httponly", "session_cookie_name"],
+    "dns-policy": ["rrtype", "trust_anchor_ds", "zone_name"],
+  },
 });
 
 const catalog = parseScribeManifest(manifest);
@@ -112,7 +120,9 @@ void test("manifest declarations become typed editor fields", () => {
     name: "cookie_pattern",
     type: "unsupported",
     declaredType: "regex",
+    reason: "editor",
   });
+  assert.equal(catalog.policyArgsReported, true);
   assert.deepEqual(byId.get("http-title")!.policyArgs, []);
 });
 
@@ -138,6 +148,53 @@ void test("declarations the scanner would not admit are not editable", () => {
   );
   assert.deepEqual(parsePolicyArgDeclarations(null), []);
   assert.deepEqual(parsePolicyArgDeclarations(["boolean"]), []);
+});
+
+void test("only settings the installed scanner admits are editable", () => {
+  const published = JSON.parse(manifest) as Record<string, unknown> & {
+    admitted_policy_args: Record<string, string[]>;
+  };
+  // A scanner without dnssec-ds admission omits trust_anchor_ds.
+  const older = parseScribeManifest(
+    JSON.stringify({
+      ...published,
+      admitted_policy_args: { ...published.admitted_policy_args, "dns-policy": ["rrtype", "zone_name"] },
+    })
+  );
+  const dns = older.modules.find((m) => m.id === "dns-policy")!;
+  assert.deepEqual(
+    dns.policyArgs.map((d) => (d.type === "unsupported" ? `${d.name}:${d.reason}:${d.declaredType}` : d.name)),
+    ["zone_name", "rrtype", "trust_anchor_ds:scanner:dnssec-ds"]
+  );
+  // A module the scanner lists nothing for (for example, a digest mismatch).
+  const none = parseScribeManifest(JSON.stringify({ ...published, admitted_policy_args: {} }));
+  assert.ok(
+    none.modules.every((m) => m.policyArgs.every((d) => d.type === "unsupported")),
+    "nothing should be editable"
+  );
+  assert.equal(none.policyArgsReported, true);
+
+  // Fallback: an earlier scanner publishes no admitted_policy_args at all.
+  const earlier: Record<string, unknown> = { ...published };
+  delete earlier.admitted_policy_args;
+  const fallback = parseScribeManifest(JSON.stringify(earlier));
+  assert.equal(fallback.policyArgsReported, false);
+  const tlsFallback = fallback.modules.find((m) => m.id === "tls-negotiation")!;
+  assert.deepEqual(
+    tlsFallback.policyArgs.map((d) => d.type === "unsupported" && d.reason),
+    Array(6).fill("unreported")
+  );
+  // Saved values for those settings are kept and reported, not dropped.
+  const refs = ["scribe:tls-negotiation"];
+  const saved = { "tls-negotiation": { endpoint_port: 443, sni: "mail.example.test" } };
+  const payload = buildPolicyArgsPayload(readSavedPolicyArgs(saved), refs);
+  assert.deepEqual(payload, saved);
+  const review = reviewPolicyArgs(payload, refs, new Map(fallback.modules.map((m) => [m.id, m])));
+  assert.deepEqual(review.errors, []);
+  assert.deepEqual(
+    review.warnings.map((w) => w.message),
+    Array(2).fill("The installed scanner does not report which settings it accepts; kept unchanged")
+  );
 });
 
 void test("values are checked as the scanner decodes them", () => {
@@ -313,6 +370,10 @@ void test("settings the editor cannot interpret are kept and reported", () => {
   assert.deepEqual(
     review.warnings.map((w) => `${w.moduleId}.${w.name ?? ""}`),
     ["http-cookie-policy.cookie_pattern", "retired-module.", "mail-capabilities.legacy_flag"]
+  );
+  assert.equal(
+    review.warnings[0]!.message,
+    'This editor cannot check "regex" settings; kept unchanged'
   );
 });
 

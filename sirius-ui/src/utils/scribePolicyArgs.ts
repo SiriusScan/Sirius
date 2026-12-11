@@ -74,8 +74,18 @@ export type PolicyArgDeclaration =
   | { name: string; type: "integer"; min: number; max: number }
   | { name: string; type: "enum"; values: string[] }
   | { name: string; type: TextPolicyArgType }
-  /** Declared, but not in a form the scanner admits or this UI can edit. */
-  | { name: string; type: "unsupported"; declaredType: string };
+  /** Declared, but read-only here. `reason` says why. */
+  | { name: string; type: "unsupported"; declaredType: string; reason: UnsupportedReason };
+
+/**
+ * Why a declared setting is read-only:
+ * - `editor`: this editor has no control for the declaration (unknown type,
+ *   integer without bounds, enum without admissible values);
+ * - `scanner`: the installed scanner reports that admission cannot decode it;
+ * - `unreported`: the scanner does not report what it admits (it predates
+ *   `admitted_policy_args`), so nothing is editable.
+ */
+export type UnsupportedReason = "editor" | "scanner" | "unreported";
 
 export function isPolicyArgName(name: string): boolean {
   return POLICY_ARG_NAME.test(name);
@@ -110,7 +120,7 @@ export function parsePolicyArgDeclarations(raw: unknown): PolicyArgDeclaration[]
     if (!isPolicyArgName(name)) continue;
     const rule = asRecord(value) ?? {};
     const declaredType = typeof rule.type === "string" ? rule.type : "";
-    const unsupported = { name, type: "unsupported" as const, declaredType };
+    const unsupported = { name, type: "unsupported" as const, declaredType, reason: "editor" as const };
     switch (declaredType) {
       case "boolean":
         out.push({ name, type: "boolean" });
@@ -198,6 +208,46 @@ function isPolicyDnssecDs(value: string): boolean {
     digest.length === digestLength &&
     /^[0-9A-Fa-f]+$/.test(digest)
   );
+}
+
+/**
+ * Restricts declarations to what the installed scanner admits.
+ *
+ * `admitted` is this module's entry in the published `admitted_policy_args`,
+ * which the scanner derives from its own admission code. `null` means the
+ * scanner did not publish the field (an earlier scanner): every declaration
+ * then becomes read-only, because such a scanner may not apply or may refuse
+ * any setting. Declarations this editor cannot edit stay as they are.
+ */
+export function applyAdmittedPolicyArgs(
+  declarations: PolicyArgDeclaration[],
+  admitted: readonly string[] | null
+): PolicyArgDeclaration[] {
+  return declarations.map((declaration) => {
+    if (declaration.type === "unsupported") return declaration;
+    if (admitted !== null && admitted.includes(declaration.name)) return declaration;
+    return {
+      name: declaration.name,
+      type: "unsupported",
+      declaredType: declaration.type,
+      reason: admitted === null ? "unreported" : "scanner",
+    };
+  });
+}
+
+/** Explains why a declared setting is read-only. */
+export function unsupportedPolicyArgReason(
+  declaration: Extract<PolicyArgDeclaration, { type: "unsupported" }>
+): string {
+  const type = declaration.declaredType || "unknown type";
+  switch (declaration.reason) {
+    case "scanner":
+      return `The installed scanner does not accept "${type}" settings`;
+    case "unreported":
+      return "The installed scanner does not report which settings it accepts";
+    default:
+      return `This editor cannot check "${type}" settings`;
+  }
 }
 
 /**
@@ -466,7 +516,7 @@ export function reviewPolicyArgs(
         warnings.push({
           moduleId: id,
           name,
-          message: `Declared type "${declaration.declaredType}" cannot be edited here; kept unchanged`,
+          message: `${unsupportedPolicyArgReason(declaration)}; kept unchanged`,
         });
       } else {
         const problem = policyArgValueError(declaration, value);

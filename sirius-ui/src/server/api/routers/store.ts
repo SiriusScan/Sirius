@@ -238,6 +238,7 @@ export const storeRouter = createTRPCRouter({
       available: isScribeManifestPresent(raw),
       commit: catalog.commit,
       syncedAt: catalog.syncedAt,
+      policyArgsReported: catalog.policyArgsReported,
       modules: catalog.modules,
     };
   }),

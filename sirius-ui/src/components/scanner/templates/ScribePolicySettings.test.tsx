@@ -33,6 +33,11 @@ const { modules } = parseScribeManifest(
       },
       "http-title": { id: "http-title", title: "HTTP title" },
     },
+    admitted_policy_args: {
+      "tls-negotiation": ["endpoint_port", "min_tls_version", "sni"],
+      "mail-capabilities": ["require_starttls"],
+      "http-cookie-policy": ["session_cookie_name"],
+    },
   })
 );
 
@@ -100,7 +105,7 @@ void test("keeps unsupported, undeclared and deselected settings visible", () =>
   });
   assert.match(html, /id="scribe-policy-http-cookie-policy-session_cookie_name"[^>]*placeholder="Cookie name"[^>]*value="__Host-SID"/);
   assert.match(html, /cookie_pattern<\/code><span[^>]*>&quot;\^SID&quot;/);
-  assert.match(html, /Declared as &quot;regex&quot;/);
+  assert.match(html, /This editor cannot check &quot;regex&quot; settings\. Kept unchanged\./);
   assert.match(html, /legacy<\/code><span[^>]*>true/);
   assert.match(html, /Not declared by the installed module/);
   assert.match(html, /no longer selected, so these settings will not be\s+saved/);
@@ -118,4 +123,53 @@ void test("shows saved settings read-only when the catalog is unavailable", () =
   assert.match(html, /catalog is unavailable/);
   assert.match(html, /endpoint_port<\/code><span[^>]*>443/);
   assert.doesNotMatch(html, /<input/);
+});
+
+const tlsManifest = (extra: Record<string, unknown>) =>
+  parseScribeManifest(
+    JSON.stringify({
+      modules: {
+        "tls-negotiation": {
+          id: "tls-negotiation",
+          title: "TLS negotiation",
+          policy_args: {
+            endpoint_port: { type: "integer", min: 1, max: 65535 },
+            sni: { type: "host" },
+          },
+        },
+      },
+      ...extra,
+    })
+  );
+
+void test("a setting the installed scanner does not admit is read-only and removable", () => {
+  const catalog = tlsManifest({ admitted_policy_args: { "tls-negotiation": ["endpoint_port"] } });
+  const html = render({
+    modules: catalog.modules,
+    policyArgsReported: catalog.policyArgsReported,
+    enabledScripts: ["scribe:tls-negotiation"],
+    args: { "tls-negotiation": { endpoint_port: 443, sni: "mail.example.test" } },
+  });
+  assert.match(html, /id="scribe-policy-tls-negotiation-endpoint_port"[^>]*value="443"/);
+  assert.doesNotMatch(html, /id="scribe-policy-tls-negotiation-sni"/);
+  assert.match(html, /sni<\/code><span[^>]*>&quot;mail.example.test&quot;/);
+  assert.match(html, /The installed scanner does not accept &quot;host&quot; settings\. Kept unchanged\./);
+  assert.match(html, /aria-label="Remove sni"/);
+  assert.doesNotMatch(html, /does not report which module settings/);
+});
+
+void test("an earlier scanner without admitted_policy_args gets read-only settings", () => {
+  const catalog = tlsManifest({});
+  assert.equal(catalog.policyArgsReported, false);
+  const html = render({
+    modules: catalog.modules,
+    policyArgsReported: catalog.policyArgsReported,
+    enabledScripts: ["scribe:tls-negotiation"],
+    args: { "tls-negotiation": { endpoint_port: 0 } },
+  });
+  assert.match(html, /does not report which module settings it accepts/);
+  assert.doesNotMatch(html, /<input/);
+  assert.match(html, /endpoint_port<\/code><span[^>]*>0<\/span>/);
+  assert.match(html, /aria-label="Remove endpoint_port"/);
+  assert.match(html, /sni<\/code> \(host\):.*does not report which settings it accepts/);
 });

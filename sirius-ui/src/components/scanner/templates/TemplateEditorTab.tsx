@@ -1322,6 +1322,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       <ScribePolicySettings
         modules={scribeModules}
         catalogLoaded={!!scribeCatalog && !scribeError}
+        policyArgsReported={scribeCatalog?.policyArgsReported === true}
         enabledScripts={enabledScriptRefs}
         args={scribePolicyArgs}
         onChange={setScribePolicyArgs}

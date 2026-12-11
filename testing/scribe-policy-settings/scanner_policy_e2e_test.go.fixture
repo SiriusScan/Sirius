@@ -27,7 +27,11 @@ type policyE2ECase struct {
 		EnabledByDefault bool                       `json:"enabled_by_default"`
 		PolicyArgs       map[string]json.RawMessage `json:"policy_args"`
 	} `json:"modules"`
-	Final map[string]map[string]json.RawMessage `json:"final"`
+	Final   map[string]map[string]json.RawMessage `json:"final"`
+	Refused *struct {
+		TemplateID string `json:"template_id"`
+		Error      string `json:"error"`
+	} `json:"refused"`
 }
 
 func loadPolicyE2ECase(t *testing.T) policyE2ECase {
@@ -171,8 +175,21 @@ func TestPolicyE2EAdmitSavedProfile(t *testing.T) {
 	selection := scribe.Selection{IDs: plan.scribeSelection, PolicyArgs: plan.scribePolicyArgs}
 	facts := scribe.HostFacts{IP: "127.0.0.1", Ports: []scribe.PortFact{{Port: 80, Protocol: "tcp", State: "open"}}}
 	records, summary, err := runner.RunForHost(ctx, facts, selection)
-	if err != nil || summary.Completed != len(c.Final) || len(records) != len(c.Final) {
+	// Every selected module reports only if it received exactly its final
+	// settings (none for a module without settings).
+	if err != nil || summary.Completed != len(plan.scribeSelection) || len(records) != len(plan.scribeSelection) {
 		t.Fatalf("modules did not receive the saved settings: records=%v summary=%+v err=%v", records, summary, err)
 	}
 	t.Logf("admitted %s: %v; module findings: %d", c.TemplateID, plan.scribePolicyArgs, len(records))
+
+	// A profile that still holds a setting this scanner cannot decode is
+	// refused before any module runs.
+	if c.Refused != nil {
+		_, err := resolveScanPlanWithModules(ctx, ScanOptions{TemplateID: c.Refused.TemplateID},
+			templates.GetTemplate, &scribeRuntime{catalog: catalog, runner: runner}, nil)
+		if err == nil || !strings.Contains(err.Error(), c.Refused.Error) {
+			t.Fatalf("admission of %s: err = %v, want %q", c.Refused.TemplateID, err, c.Refused.Error)
+		}
+		t.Logf("refused %s: %v", c.Refused.TemplateID, err)
+	}
 }

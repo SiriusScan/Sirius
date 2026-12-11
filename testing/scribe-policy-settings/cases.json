@@ -1,45 +1,131 @@
 {
-  "cookie": {
-    "scanner_commit": "4bbe8a503bf1eb51ad195e67b3beb9f1100786a5",
-    "scanner_ref": "pull/35/head",
+  "composed-cookie-mail": {
+    "description": "#55 + #35 + #49. Cookie and mail settings are editable; a preserved value of an undecodable type is refused until removed.",
+    "scanner": [
+      {
+        "ref": "pull/55/head",
+        "sha": "da82f2959f491972678ac783a4c266a39cbf234f"
+      },
+      {
+        "ref": "pull/35/head",
+        "sha": "4bbe8a503bf1eb51ad195e67b3beb9f1100786a5"
+      },
+      {
+        "ref": "pull/49/head",
+        "sha": "0add946e192e3b8950943fbfa55fb0b955f7e050"
+      }
+    ],
     "template_id": "custom-e2e-cookie-mail",
     "include_defaults": true,
-    "selected": ["http-cookie-policy"],
+    "selected": [
+      "http-cookie-policy"
+    ],
     "modules": {
       "http-cookie-policy": {
         "enabled_by_default": false,
         "policy_args": {
-          "policy_id": { "type": "identifier" },
-          "vantage_class": { "type": "enum", "values": ["internal", "external", "loopback"] },
-          "session_cookie_name": { "type": "cookie-name" },
-          "require_httponly": { "type": "boolean" }
+          "policy_id": {
+            "type": "identifier"
+          },
+          "vantage_class": {
+            "type": "enum",
+            "values": [
+              "internal",
+              "external",
+              "loopback"
+            ]
+          },
+          "session_cookie_name": {
+            "type": "cookie-name"
+          },
+          "require_httponly": {
+            "type": "boolean"
+          },
+          "cookie_pattern": {
+            "type": "regex"
+          }
         }
       },
       "mail-capabilities": {
         "enabled_by_default": true,
         "policy_args": {
-          "require_starttls": { "type": "boolean" },
-          "policy_id": { "type": "identifier" },
+          "require_starttls": {
+            "type": "boolean"
+          },
+          "policy_id": {
+            "type": "identifier"
+          },
           "vantage_class": {
             "type": "enum",
-            "values": ["external", "internal", "dmz", "partner", "loopback"]
+            "values": [
+              "external",
+              "internal",
+              "dmz",
+              "partner",
+              "loopback"
+            ]
           },
           "service_role": {
             "type": "enum",
-            "values": ["submission", "relay", "mx", "imap", "pop3", "unknown"]
+            "values": [
+              "submission",
+              "relay",
+              "mx",
+              "imap",
+              "pop3",
+              "unknown"
+            ]
           }
         }
       }
     },
-    "initial": {
-      "http-cookie-policy": { "session_cookie_name": "SID", "require_httponly": true },
-      "mail-capabilities": { "require_starttls": false, "service_role": "mx" }
+    "expect": {
+      "reported": true,
+      "read_only": {
+        "http-cookie-policy.cookie_pattern": "editor"
+      }
+    },
+    "seed": {
+      "http-cookie-policy": {
+        "session_cookie_name": "SID",
+        "cookie_pattern": "^SID",
+        "require_httponly": true
+      },
+      "mail-capabilities": {
+        "require_starttls": false
+      }
     },
     "edits": [
-      ["http-cookie-policy", "session_cookie_name", "__Host-SID"],
-      ["http-cookie-policy", "require_httponly", "false"],
-      ["http-cookie-policy", "vantage_class", "internal"],
-      ["mail-capabilities", "service_role", "submission"]
+      [
+        "http-cookie-policy",
+        "session_cookie_name",
+        "__Host-SID"
+      ],
+      [
+        "http-cookie-policy",
+        "require_httponly",
+        "false"
+      ],
+      [
+        "http-cookie-policy",
+        "vantage_class",
+        "internal"
+      ],
+      [
+        "mail-capabilities",
+        "service_role",
+        "submission"
+      ]
+    ],
+    "refused": {
+      "template_id": "custom-e2e-cookie-mail-refused",
+      "error": "invalid value for policy argument \"cookie_pattern\""
+    },
+    "removals": [
+      [
+        "http-cookie-policy",
+        "cookie_pattern"
+      ]
     ],
     "final": {
       "http-cookie-policy": {
@@ -47,59 +133,147 @@
         "require_httponly": false,
         "vantage_class": "internal"
       },
-      "mail-capabilities": { "require_starttls": false, "service_role": "submission" }
+      "mail-capabilities": {
+        "require_starttls": false,
+        "service_role": "submission"
+      }
     }
   },
-  "dns": {
-    "scanner_commit": "0add946e192e3b8950943fbfa55fb0b955f7e050",
-    "scanner_ref": "pull/49/head",
+  "composed-dns-tls": {
+    "description": "#55 + #35 + #49. DNS and TLS settings are editable and saved exactly.",
+    "scanner": [
+      {
+        "ref": "pull/55/head",
+        "sha": "da82f2959f491972678ac783a4c266a39cbf234f"
+      },
+      {
+        "ref": "pull/35/head",
+        "sha": "4bbe8a503bf1eb51ad195e67b3beb9f1100786a5"
+      },
+      {
+        "ref": "pull/49/head",
+        "sha": "0add946e192e3b8950943fbfa55fb0b955f7e050"
+      }
+    ],
     "template_id": "custom-e2e-dns-tls",
     "include_defaults": false,
-    "selected": ["dns-policy", "tls-negotiation"],
+    "selected": [
+      "dns-policy",
+      "tls-negotiation"
+    ],
     "modules": {
       "dns-policy": {
         "enabled_by_default": false,
         "policy_args": {
-          "zone_name": { "type": "dns-name" },
-          "rrset_name": { "type": "dns-name" },
+          "zone_name": {
+            "type": "dns-name"
+          },
+          "rrset_name": {
+            "type": "dns-name"
+          },
           "rrtype": {
             "type": "enum",
-            "values": ["SOA", "NS", "A", "AAAA", "MX", "TXT", "DNSKEY", "CAA"]
+            "values": [
+              "SOA",
+              "NS",
+              "A",
+              "AAAA",
+              "MX",
+              "TXT",
+              "DNSKEY",
+              "CAA"
+            ]
           },
-          "trust_anchor_ds": { "type": "dnssec-ds" },
-          "trust_anchor_ds_alt": { "type": "dnssec-ds" }
+          "trust_anchor_ds": {
+            "type": "dnssec-ds"
+          },
+          "trust_anchor_ds_alt": {
+            "type": "dnssec-ds"
+          }
         }
       },
       "tls-negotiation": {
         "enabled_by_default": false,
         "policy_args": {
-          "policy_id": { "type": "identifier" },
+          "policy_id": {
+            "type": "identifier"
+          },
           "vantage_class": {
             "type": "enum",
-            "values": ["external", "internal", "scanner", "loopback"]
+            "values": [
+              "external",
+              "internal",
+              "scanner",
+              "loopback"
+            ]
           },
-          "min_tls_version": { "type": "enum", "values": ["tls1.1", "tls1.2", "tls1.3"] },
-          "endpoint_ip": { "type": "host" },
-          "endpoint_port": { "type": "integer", "min": 1, "max": 65535 },
-          "sni": { "type": "host" }
+          "min_tls_version": {
+            "type": "enum",
+            "values": [
+              "tls1.1",
+              "tls1.2",
+              "tls1.3"
+            ]
+          },
+          "endpoint_ip": {
+            "type": "host"
+          },
+          "endpoint_port": {
+            "type": "integer",
+            "min": 1,
+            "max": 65535
+          },
+          "sni": {
+            "type": "host"
+          }
         }
       }
     },
+    "expect": {
+      "reported": true,
+      "read_only": {}
+    },
     "initial": {
-      "dns-policy": { "zone_name": "example.test", "rrtype": "SOA" },
-      "tls-negotiation": { "endpoint_port": 8443, "min_tls_version": "tls1.3" }
+      "dns-policy": {
+        "zone_name": "example.test",
+        "rrtype": "SOA"
+      },
+      "tls-negotiation": {
+        "endpoint_port": 8443,
+        "min_tls_version": "tls1.3"
+      }
     },
     "edits": [
-      ["dns-policy", "zone_name", "Example.TEST"],
-      ["dns-policy", "rrtype", "DNSKEY"],
+      [
+        "dns-policy",
+        "zone_name",
+        "Example.TEST"
+      ],
+      [
+        "dns-policy",
+        "rrtype",
+        "DNSKEY"
+      ],
       [
         "dns-policy",
         "trust_anchor_ds",
         "20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
       ],
-      ["tls-negotiation", "endpoint_port", "443"],
-      ["tls-negotiation", "min_tls_version", "tls1.2"],
-      ["tls-negotiation", "sni", "mail.example.test"]
+      [
+        "tls-negotiation",
+        "endpoint_port",
+        "443"
+      ],
+      [
+        "tls-negotiation",
+        "min_tls_version",
+        "tls1.2"
+      ],
+      [
+        "tls-negotiation",
+        "sni",
+        "mail.example.test"
+      ]
     ],
     "final": {
       "dns-policy": {
@@ -110,6 +284,258 @@
       "tls-negotiation": {
         "endpoint_port": 443,
         "min_tls_version": "tls1.2",
+        "sni": "mail.example.test"
+      }
+    }
+  },
+  "no-dnssec": {
+    "description": "#55 + #35 only. The scanner reports that it cannot admit dns-name or dnssec-ds, so those fields are read-only; a saved DS value is kept, refused at admission, and removable.",
+    "scanner": [
+      {
+        "ref": "pull/55/head",
+        "sha": "da82f2959f491972678ac783a4c266a39cbf234f"
+      },
+      {
+        "ref": "pull/35/head",
+        "sha": "4bbe8a503bf1eb51ad195e67b3beb9f1100786a5"
+      }
+    ],
+    "template_id": "custom-e2e-no-dnssec",
+    "include_defaults": false,
+    "selected": [
+      "dns-policy",
+      "tls-negotiation"
+    ],
+    "modules": {
+      "dns-policy": {
+        "enabled_by_default": false,
+        "policy_args": {
+          "zone_name": {
+            "type": "dns-name"
+          },
+          "rrset_name": {
+            "type": "dns-name"
+          },
+          "rrtype": {
+            "type": "enum",
+            "values": [
+              "SOA",
+              "NS",
+              "A",
+              "AAAA",
+              "MX",
+              "TXT",
+              "DNSKEY",
+              "CAA"
+            ]
+          },
+          "trust_anchor_ds": {
+            "type": "dnssec-ds"
+          },
+          "trust_anchor_ds_alt": {
+            "type": "dnssec-ds"
+          }
+        }
+      },
+      "tls-negotiation": {
+        "enabled_by_default": false,
+        "policy_args": {
+          "policy_id": {
+            "type": "identifier"
+          },
+          "vantage_class": {
+            "type": "enum",
+            "values": [
+              "external",
+              "internal",
+              "scanner",
+              "loopback"
+            ]
+          },
+          "min_tls_version": {
+            "type": "enum",
+            "values": [
+              "tls1.1",
+              "tls1.2",
+              "tls1.3"
+            ]
+          },
+          "endpoint_ip": {
+            "type": "host"
+          },
+          "endpoint_port": {
+            "type": "integer",
+            "min": 1,
+            "max": 65535
+          },
+          "sni": {
+            "type": "host"
+          }
+        }
+      }
+    },
+    "expect": {
+      "reported": true,
+      "read_only": {
+        "dns-policy.zone_name": "scanner",
+        "dns-policy.rrset_name": "scanner",
+        "dns-policy.trust_anchor_ds": "scanner",
+        "dns-policy.trust_anchor_ds_alt": "scanner"
+      }
+    },
+    "seed": {
+      "dns-policy": {
+        "trust_anchor_ds": "20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
+      }
+    },
+    "edits": [
+      [
+        "dns-policy",
+        "rrtype",
+        "SOA"
+      ],
+      [
+        "tls-negotiation",
+        "endpoint_port",
+        "443"
+      ]
+    ],
+    "refused": {
+      "template_id": "custom-e2e-no-dnssec-refused",
+      "error": "invalid value for policy argument \"trust_anchor_ds\""
+    },
+    "removals": [
+      [
+        "dns-policy",
+        "trust_anchor_ds"
+      ]
+    ],
+    "final": {
+      "dns-policy": {
+        "rrtype": "SOA"
+      },
+      "tls-negotiation": {
+        "endpoint_port": 443
+      }
+    }
+  },
+  "older": {
+    "description": "#33 only, which predates admitted_policy_args. Every setting is read-only; saved values are kept or removed but never edited.",
+    "scanner": [
+      {
+        "ref": "pull/33/head",
+        "sha": "a0d2da11bdee8c68cd3fa4317e6d3984ac20bf1e"
+      }
+    ],
+    "template_id": "custom-e2e-older",
+    "include_defaults": true,
+    "selected": [
+      "tls-negotiation"
+    ],
+    "modules": {
+      "tls-negotiation": {
+        "enabled_by_default": false,
+        "policy_args": {
+          "policy_id": {
+            "type": "identifier"
+          },
+          "vantage_class": {
+            "type": "enum",
+            "values": [
+              "external",
+              "internal",
+              "scanner",
+              "loopback"
+            ]
+          },
+          "min_tls_version": {
+            "type": "enum",
+            "values": [
+              "tls1.1",
+              "tls1.2",
+              "tls1.3"
+            ]
+          },
+          "endpoint_ip": {
+            "type": "host"
+          },
+          "endpoint_port": {
+            "type": "integer",
+            "min": 1,
+            "max": 65535
+          },
+          "sni": {
+            "type": "host"
+          }
+        }
+      },
+      "mail-capabilities": {
+        "enabled_by_default": true,
+        "policy_args": {
+          "require_starttls": {
+            "type": "boolean"
+          },
+          "policy_id": {
+            "type": "identifier"
+          },
+          "vantage_class": {
+            "type": "enum",
+            "values": [
+              "external",
+              "internal",
+              "dmz",
+              "partner",
+              "loopback"
+            ]
+          },
+          "service_role": {
+            "type": "enum",
+            "values": [
+              "submission",
+              "relay",
+              "mx",
+              "imap",
+              "pop3",
+              "unknown"
+            ]
+          }
+        }
+      }
+    },
+    "expect": {
+      "reported": false,
+      "read_only": {
+        "tls-negotiation.policy_id": "unreported",
+        "tls-negotiation.vantage_class": "unreported",
+        "tls-negotiation.min_tls_version": "unreported",
+        "tls-negotiation.endpoint_ip": "unreported",
+        "tls-negotiation.endpoint_port": "unreported",
+        "tls-negotiation.sni": "unreported",
+        "mail-capabilities.require_starttls": "unreported",
+        "mail-capabilities.policy_id": "unreported",
+        "mail-capabilities.vantage_class": "unreported",
+        "mail-capabilities.service_role": "unreported"
+      }
+    },
+    "seed": {
+      "tls-negotiation": {
+        "endpoint_port": 8443,
+        "sni": "mail.example.test"
+      },
+      "mail-capabilities": {
+        "require_starttls": false
+      }
+    },
+    "edits": [],
+    "removals": [
+      [
+        "mail-capabilities",
+        "require_starttls"
+      ]
+    ],
+    "final": {
+      "tls-negotiation": {
+        "endpoint_port": 8443,
         "sni": "mail.example.test"
       }
     }

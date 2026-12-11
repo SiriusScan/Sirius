@@ -68,11 +68,52 @@ printf 'e2e-local-key' > "$test_dir/api.key"
 
 git clone --quiet --no-checkout https://github.com/SiriusScan/app-scanner.git "$test_dir/scanner"
 
+# Check out one scanner revision: the first listed PR commit, with each later
+# one merged in. The only conflict allowed is two PRs adding types to the same
+# `case` line of policy_args.go decode; it resolves to the union of both lists.
+compose_scanner() {
+  local spec=$1 first=1 ref sha
+  while read -r ref sha; do
+    git -C "$test_dir/scanner" fetch --quiet origin "$ref"
+    [[ $(git -C "$test_dir/scanner" rev-parse FETCH_HEAD) == "$sha" ]] ||
+      { echo "$ref is no longer at $sha" >&2; exit 1; }
+    if [[ $first == 1 ]]; then
+      git -C "$test_dir/scanner" checkout --quiet --force --detach "$sha"
+      first=0
+    elif ! git -C "$test_dir/scanner" -c user.name=e2e -c user.email=e2e@localhost merge --quiet --no-edit "$sha" >/dev/null 2>&1; then
+      python3 - "$test_dir/scanner" <<'PY'
+import re, subprocess, sys
+repo = sys.argv[1]
+conflicted = subprocess.run(["git", "-C", repo, "diff", "--name-only", "--diff-filter=U"],
+                            capture_output=True, text=True, check=True).stdout.split()
+if conflicted != ["internal/scribe/policy_args.go"]:
+    sys.exit(f"unexpected merge conflicts: {conflicted}")
+path = f"{repo}/internal/scribe/policy_args.go"
+text = open(path).read()
+block = re.compile(r"<<<<<<< [^\n]*\n(\tcase [^\n]*:)\n=======\n(\tcase [^\n]*:)\n>>>>>>> [^\n]*\n")
+def union(match):
+    names = []
+    for line in match.groups():
+        for name in re.findall(r'"[^"]*"', line):
+            if name not in names:
+                names.append(name)
+    return "\tcase " + ", ".join(names) + ":\n"
+text, count = block.subn(union, text)
+if count != 1 or "<<<<<<<" in text:
+    sys.exit("policy_args.go conflict is not a single case-line union")
+open(path, "w").write(text)
+PY
+      git -C "$test_dir/scanner" add internal/scribe/policy_args.go
+      git -C "$test_dir/scanner" -c user.name=e2e -c user.email=e2e@localhost commit --quiet --no-edit
+    fi
+  done < <(python3 -c 'import json,sys; [print(p["ref"], p["sha"]) for p in json.loads(sys.argv[1])]' "$spec")
+}
+
 for case_name in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))))' "$cases"); do
-  read -r ref commit < <(python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))[sys.argv[2]]; print(c["scanner_ref"], c["scanner_commit"])' "$cases" "$case_name")
-  echo "== $case_name: app-scanner $commit ($ref)"
-  git -C "$test_dir/scanner" fetch --quiet origin "$ref"
-  git -C "$test_dir/scanner" checkout --quiet --force --detach "$commit"
+  spec=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]]["scanner"]))' "$cases" "$case_name")
+  echo "== $case_name: app-scanner $(python3 -c 'import json,sys; print(" + ".join(p["ref"].split("/")[1] and "#"+p["ref"].split("/")[1]+"@"+p["sha"][:7] for p in json.loads(sys.argv[1])))' "$spec")"
+  compose_scanner "$spec"
+  (cd "$test_dir/scanner" && GOWORK=off go vet ./internal/scribe >/dev/null)
   cp "$here/scanner_policy_e2e_test.go.fixture" "$test_dir/scanner/internal/scan/zz_policy_e2e_test.go"
   base="$test_dir/modules-$case_name"
   mkdir -p "$base"

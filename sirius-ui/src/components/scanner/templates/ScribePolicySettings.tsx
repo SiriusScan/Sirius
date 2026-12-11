@@ -21,6 +21,7 @@ import {
   type PolicyArgScalar,
   type PolicyModuleStatus,
   type ScribePolicyArgs,
+  unsupportedPolicyArgReason,
 } from "~/utils/scribePolicyArgs";
 
 const UNSET = "__unset__";
@@ -39,6 +40,11 @@ interface ScribePolicySettingsProps {
   modules: ScribeModule[];
   /** False when the catalog could not be loaded: saved settings are shown read-only. */
   catalogLoaded: boolean;
+  /**
+   * False when the scanner does not publish which settings it admits (an
+   * earlier scanner). Declared settings are then read-only.
+   */
+  policyArgsReported?: boolean;
   /** The enabled_scripts list that will be saved. */
   enabledScripts: string[];
   args: ScribePolicyArgs;
@@ -81,6 +87,7 @@ function describeDeclaration(declaration: PolicyArgDeclaration): string {
 export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
   modules,
   catalogLoaded,
+  policyArgsReported = true,
   enabledScripts,
   args,
   onChange,
@@ -134,6 +141,15 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
           <AlertCircle className="h-4 w-4" />
           The module catalog is unavailable, so saved settings are shown read-only and
           kept unchanged.
+        </p>
+      )}
+
+      {catalogLoaded && !policyArgsReported && (
+        <p className="flex items-center gap-2 rounded border border-yellow-600/40 bg-yellow-900/10 p-2 text-xs text-yellow-200">
+          <AlertCircle className="h-4 w-4" />
+          This scanner does not report which module settings it accepts, so settings
+          are read-only and saved values are kept unchanged. Update the engine to edit
+          them.
         </p>
       )}
 
@@ -283,14 +299,14 @@ const PolicyArgField: React.FC<{
   if (declaration.type === "unsupported") {
     return value === undefined ? (
       <div className="text-xs text-gray-500">
-        <code>{declaration.name}</code> ({describeDeclaration(declaration)}) cannot be
-        set from this editor.
+        <code>{declaration.name}</code> ({describeDeclaration(declaration)}):{" "}
+        {unsupportedPolicyArgReason(declaration)}.
       </div>
     ) : (
       <SavedValueRow
         name={declaration.name}
         value={value}
-        note={`Declared as "${describeDeclaration(declaration)}", which this editor cannot check. Kept unchanged.`}
+        note={`${unsupportedPolicyArgReason(declaration)}. Kept unchanged.`}
         onRemove={() => onChange(undefined)}
       />
     );

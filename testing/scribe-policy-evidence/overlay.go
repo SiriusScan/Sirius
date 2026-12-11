@@ -1,5 +1,5 @@
 // Command overlay adds observation hooks to the pinned responder tests and the
-// MySQL greeting timestamp. It writes new files into a disposable directory.
+// lifecycle observation clocks. It writes new files into a disposable directory.
 package main
 
 import (
@@ -32,7 +32,7 @@ func parse(path string) (*token.FileSet, *ast.File) {
 
 func body(file *ast.File, name string) *ast.BlockStmt {
 	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == name {
+		if fn, ok := decl.(*ast.FuncDecl); ok && (fn.Recv == nil && fn.Name.Name == name || fn.Recv != nil && "method:"+fn.Name.Name == name) {
 			return fn.Body
 		}
 	}
@@ -72,44 +72,74 @@ func afterAssignment(block *ast.BlockStmt, name, hook string) {
 	block.List = updated
 }
 
-func mysqlTest(block *ast.BlockStmt) {
-	guards, captures := 0, 0
-	ast.Inspect(block, func(node ast.Node) bool {
-		switch n := node.(type) {
-		case *ast.IfStmt:
-			assign, ok := n.Init.(*ast.AssignStmt)
-			if ok && len(assign.Lhs) == 1 {
-				if ident, ok := assign.Lhs[0].(*ast.Ident); ok && ident.Name == "today" {
-					guards++
-					expr, err := parser.ParseExpr("evidenceClock[:10]")
-					must(err)
-					assign.Rhs = []ast.Expr{expr}
-				}
-			}
-		case *ast.FuncLit:
-			if n.Type.Params.NumFields() != 2 {
-				break
-			}
-			first := n.Type.Params.List[0]
-			sel, ok := first.Type.(*ast.SelectorExpr)
-			if ok && sel.Sel.Name == "ResponseWriter" {
-				captures++
-				n.Body.List = append(statements(`
-					if err := writeEvidenceReport(t, "mysql", r); err != nil {
-						t.Error(err)
-						http.Error(w, err.Error(), http.StatusBadRequest)
-						return
-					}`), n.Body.List...)
+func bodyOfAssignedFunction(block *ast.BlockStmt, name string) *ast.BlockStmt {
+	for _, stmt := range block.List {
+		if assign, ok := stmt.(*ast.AssignStmt); ok && len(assign.Lhs) == 1 && len(assign.Rhs) == 1 {
+			ident, named := assign.Lhs[0].(*ast.Ident)
+			fn, literal := assign.Rhs[0].(*ast.FuncLit)
+			if named && literal && ident.Name == name {
+				return fn.Body
 			}
 		}
-		return true
-	})
-	if guards != 1 || captures != 1 {
-		log.Fatalf("MySQL responder suite changed: guards=%d capture handlers=%d", guards, captures)
+	}
+	log.Fatalf("local function %s no longer exists", name)
+	return nil
+}
+
+func sourceCapture(block *ast.BlockStmt, phase string) {
+	var handlers []*ast.FuncLit
+	for _, stmt := range block.List {
+		assign, ok := stmt.(*ast.AssignStmt)
+		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+			continue
+		}
+		ident, ok := assign.Lhs[0].(*ast.Ident)
+		if !ok || ident.Name != "api" {
+			continue
+		}
+		ast.Inspect(assign.Rhs[0], func(node ast.Node) bool {
+			if fn, ok := node.(*ast.FuncLit); ok && fn.Type.Params.NumFields() == 2 {
+				handlers = append(handlers, fn)
+			}
+			return true
+		})
+	}
+	if len(handlers) != 1 {
+		log.Fatalf("%s responder suite changed: API capture handlers=%d", phase, len(handlers))
+	}
+	handler := handlers[0]
+	handler.Body.List = append(statements(fmt.Sprintf(`
+		if err := writeEvidenceReport(t, %q, r); err != nil {
+			t.Error(err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}`, phase)), handler.Body.List...)
+}
+
+func freezeGuard(block *ast.BlockStmt, name, expression string) {
+	matches := 0
+	for _, stmt := range block.List {
+		switch node := stmt.(type) {
+		case *ast.IfStmt:
+			stmt = node.Init
+		}
+		assign, ok := stmt.(*ast.AssignStmt)
+		if !ok || len(assign.Lhs) != 1 {
+			continue
+		}
+		if ident, ok := assign.Lhs[0].(*ast.Ident); ok && ident.Name == name {
+			matches++
+			clock, err := parser.ParseExpr(expression)
+			must(err)
+			assign.Rhs = []ast.Expr{clock}
+		}
+	}
+	if matches != 1 {
+		log.Fatalf("expected one clock guard assignment to %s, found %d", name, matches)
 	}
 }
 
-func mysqlClock(block *ast.BlockStmt) {
+func freezeObservationClock(block *ast.BlockStmt) {
 	matches := 0
 	ast.Inspect(block, func(node ast.Node) bool {
 		if pair, ok := node.(*ast.KeyValueExpr); ok {
@@ -123,7 +153,7 @@ func mysqlClock(block *ast.BlockStmt) {
 		return true
 	})
 	if matches != 1 {
-		log.Fatalf("MySQL greeting clock fields: %d", matches)
+		log.Fatalf("observation clock fields: %d", matches)
 	}
 }
 
@@ -133,11 +163,19 @@ func writeGo(fset *token.FileSet, file *ast.File, path string) {
 	must(os.WriteFile(path, output.Bytes(), 0600))
 }
 
+func addClockOverlay(source, function, out string, replace map[string]string) {
+	fset, file := parse(source)
+	freezeObservationClock(body(file, function))
+	clockOut := filepath.Join(out, filepath.Base(source))
+	writeGo(fset, file, clockOut)
+	replace[source] = clockOut
+}
+
 func main() {
-	if len(os.Args) != 6 {
-		log.Fatal("usage: overlay mysql|tls|smb SCANNER CATALOG FIXTURE OUTPUT")
+	if len(os.Args) != 7 {
+		log.Fatal("usage: overlay PHASE SCANNER CATALOG FIXTURE OUTPUT SCRIBE_ROOT")
 	}
-	phase, scanner, catalog, fixture, out := os.Args[1], os.Args[2], os.Args[3], os.Args[4], os.Args[5]
+	phase, scanner, catalog, fixture, out, sdk := os.Args[1], os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6]
 	must(os.MkdirAll(out, 0700))
 	scanDir := filepath.Join(scanner, "internal", "scan")
 	replace := map[string]string{
@@ -150,13 +188,38 @@ func main() {
 	case "mysql":
 		dest = filepath.Join(scanDir, "mysql_greeting_test.go")
 		fset, file = parse(dest)
-		mysqlTest(body(file, "TestMySQLGreetingSourceAndAdmission"))
-		source := filepath.Join(scanner, "internal/scribe/mysql_greeting.go")
-		clockSet, clockFile := parse(source)
-		mysqlClock(body(clockFile, "readMySQLGreeting"))
-		clockOut := filepath.Join(out, "mysql_greeting.go")
-		writeGo(clockSet, clockFile, clockOut)
-		replace[source] = clockOut
+		block := body(file, "TestMySQLGreetingSourceAndAdmission")
+		freezeGuard(block, "today", "evidenceClock[:10]")
+		sourceCapture(block, phase)
+		addClockOverlay(filepath.Join(scanner, "internal/scribe/mysql_greeting.go"), "readMySQLGreeting", out, replace)
+	case "redis":
+		dest = filepath.Join(scanDir, "redis_hello_test.go")
+		fset, file = parse(dest)
+		block := body(file, "TestRedisHelloSourceSubmission")
+		freezeGuard(block, "now", "evidenceClock")
+		sourceCapture(block, phase)
+		addClockOverlay(filepath.Join(scanner, "internal/scribe/redis_hello.go"), "readRedisHello", out, replace)
+	case "sql":
+		dest = filepath.Join(scanDir, "tds_prelogin_build_test.go")
+		fset, file = parse(dest)
+		block := body(file, "TestTDSPreloginBuildCommunityLoopbackAndSourcePayload")
+		freezeGuard(block, "today", "evidenceClock[:10]")
+		sourceCapture(block, phase)
+		addClockOverlay(filepath.Join(sdk, "capability/tdscap/tds.go"), "method:Function", out, replace)
+	case "nginx":
+		fset, file = parse(filepath.Join(catalog, "scribe/tests/http-server-release/scanner_admission_test.go"))
+		block := body(file, "TestHttpServerReleaseScannerAdmissionAndMapping")
+		sourceCapture(bodyOfAssignedFunction(block, "runPhaseWithClock"), phase)
+		block.List = append(block.List, statements(`
+			t.Run("stale open-ended NGINX support", func(t *testing.T) {
+				requests, records, summaries, _ := runPhaseWithClock(t, []string{"nginx/1.30.0"}, sirius.Port{ServiceName: "http"}, func() time.Time {
+					return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+				})
+				if requests != 1 || len(records) != 0 || len(summaries) != 0 {
+					t.Fatalf("stale NGINX declaration: requests=%d records=%+v summaries=%+v", requests, records, summaries)
+				}
+			})`)...)
+
 	case "tls":
 		fset, file = parse(filepath.Join(catalog, "scribe/tests/tls-negotiation/tls_negotiation_profile_test.go"))
 		block := body(file, "TestTLSNegotiationCommunityProfileAdmissionEndToEnd")

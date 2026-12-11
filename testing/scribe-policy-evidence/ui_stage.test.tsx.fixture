@@ -42,10 +42,10 @@ void test("round-trips loopback evidence through Community source storage and Ho
   const ip = "127.0.0.1";
   assert.equal(response.IP, ip);
   queryClient.setQueryData(getQueryKey(api.host.getHostWithSources, { ip }, "query"), response);
-  assert.equal(stored.length, 6);
+  assert.equal(stored.length, 9);
   const rows = response.vulnerability_sources;
   assert.ok(rows);
-  assert.equal(rows.length, 6);
+  assert.equal(rows.length, 9);
   const expected = [
     ["mysql-0", "SCRIBE-MYSQL-GREETING-MYSQL-SERVER-EOL", {
       product: "MySQL Server", release: "5.7.44", end_of_support_date: "2023-10-25",
@@ -62,6 +62,26 @@ void test("round-trips loopback evidence through Community source storage and Ho
     ["tls11", "SCRIBE-TLS-NEGOTIATION-TLS11", {
       protocol: "TLS 1.1", min_tls_version: "tls1.2", tls_version_code: 770,
       policy_id: "rfc8996-min-tls12", observation_complete: true, policy_match: true,
+    }],
+    ["redis", "SCRIBE-PUBLISHED-SERVER-INFO-REDIS-EOL", {
+      declared_product: "redis", release: "7.0.15",
+      decision_scope: "declared_product_upstream_lifecycle", source_kind: "redis_hello_resp3",
+      evaluated_at: "2026-12-11T00:00:00Z", upstream_unsupported_by: "2026-08-18T03:15:58Z",
+      running_product_verified: false, deployment_support_verified: false, end_of_support_reached: true,
+    }],
+    ["sql", "SCRIBE-TDS-PRELOGIN-BUILD-MICROSOFT-SQL-SERVER-EOL", {
+      product: "Microsoft SQL Server", release: "13.0-sp3", build: "13.0.6500",
+      decision_scope: "upstream_lifecycle_observation", source_kind: "tds_prelogin_version",
+      evaluated_at: "2026-12-11T00:00:00Z", end_of_support_date: "2026-07-14",
+      transport_encrypted: false, paid_esu_program_active: true,
+      paid_esu_entitlement_verified: false, deployment_support_verified: false,
+    }],
+    ["nginx", "SCRIBE-HTTP-SERVER-RELEASE-NGINX-EOL", {
+      product: "nginx", release: "1.28.3", release_published_date: "2026-03-24",
+      decision_scope: "upstream_lifecycle_observation", source_kind: "http_server_header",
+      evaluated_at: "2026-04-15T00:00:00Z", end_of_support_date: "2026-04-14",
+      support_tier: "historical_stable_eol", deployment_support_state: "unknown",
+      prerequisites_verified: false, exploitation_verified: false,
     }],
     ["smb", "SCRIBE-SMB-NEGOTIATE-SIGNING-OPTIONAL", {
       policy_id: "corp-smb-signing-v1", signing_enabled: true, signing_required: false,
@@ -97,6 +117,10 @@ void test("round-trips loopback evidence through Community source storage and Ho
       assert.equal(protocol, "tcp");
       ports.add(port);
       assert.equal(captured.schema_version, 1);
+      if (file === "redis" || file === "sql" || file === "nginx") {
+        assert.equal(captured.catalog_condition_id, vid);
+        assert.equal(captured.evidence_class, "lifecycle");
+      }
       for (const [key, value] of Object.entries(fields)) {
         assert.equal(captured[key], value, `${vid} ${key}`);
         assert.ok(html.includes(`>${key}<`) && html.includes(`>${value}<`), `${vid} rendered ${key}`);

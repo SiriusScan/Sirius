@@ -35,24 +35,45 @@ func writeEvidenceReport(t *testing.T, name string, r *http.Request) error {
 	if request.Host.IP != "127.0.0.1" || request.Source.Name != "scribe" {
 		return fmt.Errorf("unexpected source request host or source")
 	}
-	if name == "mysql" {
-		if len(request.Host.Vulnerabilities) != 1 {
-			return fmt.Errorf("expected one lifecycle record")
+	if name == "mysql" || name == "redis" || name == "sql" || name == "nginx" {
+		if name == "nginx" {
+			// The pinned suite also checks Apache and another historical NGINX branch.
+			if len(request.Host.Vulnerabilities) != 1 || request.Host.Vulnerabilities[0].VID != "SCRIBE-HTTP-SERVER-RELEASE-NGINX-EOL" {
+				return nil
+			}
+		} else if len(request.Host.Vulnerabilities) != 1 {
+			return fmt.Errorf("expected one %s lifecycle record", name)
 		}
 		rec := request.Host.Vulnerabilities[0]
 		fields, _ := rec.Metadata["finding_metadata"].(map[string]any)
-		if fields["evaluated_at"] != evidenceClock {
-			return fmt.Errorf("lifecycle evaluation clock: %v", fields["evaluated_at"])
+		clock := evidenceClock
+		switch name {
+		case "mysql":
+			switch rec.VID {
+			case "SCRIBE-MYSQL-GREETING-MYSQL-SERVER-EOL":
+				name = "mysql-0"
+			case "SCRIBE-MYSQL-GREETING-MARIADB-SERVER-EOL":
+				name = "mysql-1"
+			default:
+				return fmt.Errorf("unexpected lifecycle record %q", rec.VID)
+			}
+		case "sql":
+			// Keep the first 2016 SP3 build. The original responder suite still
+			// asserts the other positives and the unpublished-build control.
+			if fields["release"] != "13.0-sp3" {
+				return nil
+			}
+		case "nginx":
+			if fields["release"] != "1.28.3" {
+				return nil
+			}
+			clock = "2026-04-15T00:00:00Z"
 		}
-		switch rec.VID {
-		case "SCRIBE-MYSQL-GREETING-MYSQL-SERVER-EOL":
-			name = "mysql-0"
-		case "SCRIBE-MYSQL-GREETING-MARIADB-SERVER-EOL":
-			name = "mysql-1"
-		default:
-			return fmt.Errorf("unexpected lifecycle record %q", rec.VID)
+		if fields["evaluated_at"] != clock {
+			return fmt.Errorf("%s evaluation clock: %v", name, fields["evaluated_at"])
 		}
 	}
+
 	file, err := os.OpenFile(filepath.Join(os.Getenv("SOURCE_CAPTURE"), name+".json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

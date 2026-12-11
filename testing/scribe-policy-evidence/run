@@ -37,6 +37,13 @@ scanner_smb=873f3ac8e3df25e2c9fab74a9ed4a96540103c3a     # app-scanner#47
 scripts_mysql=1fe38906ab8825dc3a2d9552be787089175d431d  # sirius-scripts#31
 scripts_tls=f426d464acb118d27f3f4352a84fb02b2b532811    # sirius-scripts#33
 scripts_smb=f721c552f94e172958b986c3be683a2a0109423c    # sirius-scripts#35
+scanner_redis=a5fde347e904592cbc20b9812dd0182f64720f30  # app-scanner#53
+scripts_redis=19b75726b5201c3600cb508c7f3773342ebffdfc  # sirius-scripts#39
+scanner_sql=1f3f80d06f6e88a52be242531a437e197caee2f3    # app-scanner#51
+scripts_sql=ea0c11bb60f3e30275c8a36bb85382af15f8adca    # sirius-scripts#38
+scribe_sql=2cd17397762029dbb775897bdbc51200c72fbfa9     # scribe#38
+scanner_nginx=6d1f3e3f8257fed49a6eb0cb6544b06dc239f0d7  # app-scanner#36 (Scribe #29 pin)
+scripts_nginx=5f76da31b060b470007ad4a6f1208c0754f80ea2  # sirius-scripts#16
 
 out="$work/out"
 mkdir -p "$out/payloads"
@@ -44,13 +51,13 @@ GOWORK=off go build -o "$work/make-overlay" "$fixture/overlay.go"
 
 run_scanner() {
   local phase=$1 scanner_root=$2 catalog_root=$3 scanner_pin=$4 catalog_pin=$5 test=$6
-  local scanner catalog
+  local scanner catalog sdk="" workspace=off
   if [[ -n "$scanner_root" ]]; then
     scanner=$(physical "$scanner_root")
   else
     checkout app-scanner "scanner-$phase" "$scanner_pin"
     scanner="$work/scanner-$phase"
-    if [[ "$phase" != mysql ]]; then apply_commit "scanner-$phase" "$scanner_policy"; fi
+    if [[ "$phase" == tls || "$phase" == smb ]]; then apply_commit "scanner-$phase" "$scanner_policy"; fi
   fi
   if [[ -n "$catalog_root" ]]; then
     catalog=$(physical "$catalog_root")
@@ -58,17 +65,28 @@ run_scanner() {
     checkout sirius-scripts "scripts-$phase" "$catalog_pin"
     catalog="$work/scripts-$phase"
   fi
+  if [[ "$phase" == sql ]]; then
+    checkout scribe scribe-sql "$scribe_sql"
+    sdk="$work/scribe-sql"
+    workspace="$work/sql.work"
+    (cd "$work" && env GOWORK=off go work init "$scanner" "$sdk" && mv go.work "$workspace")
+  fi
   echo "== scanner $phase"
   (
     cd "$scanner"
     git log -1 --format='scanner %H'
     git -C "$catalog" log -1 --format='catalog %H'
     GOWORK=off go list -mod=readonly -m github.com/SiriusScan/scribe
-    "$work/make-overlay" "$phase" "$scanner" "$catalog" "$fixture" "$work/overlay-$phase" > "$work/$phase.json"
-    unset MYSQL_GREETING_LIVE_MARIADB_PORT
-    env GOWORK=off DB_HOST=127.0.0.1 DB_PORT=1 SOURCE_CAPTURE="$out/payloads" \
+    "$work/make-overlay" "$phase" "$scanner" "$catalog" "$fixture" "$work/overlay-$phase" "$sdk" > "$work/$phase.json"
+    unset MYSQL_GREETING_LIVE_MARIADB_PORT REDIS_HELLO_LIVE
+    env GOWORK="$workspace" DB_HOST=127.0.0.1 DB_PORT=1 SOURCE_CAPTURE="$out/payloads" \
       MYSQL_GREETING_SCRIPTS="$catalog" TLS_NEGOTIATION_REPO="$catalog" SMB_CATALOG_REPO="$catalog" \
+      REDIS_HELLO_SCRIPTS="$catalog" TDS_PRELOGIN_SCRIPTS="$catalog" HTTP_SERVER_RELEASE_REPO="$catalog" \
       go test -mod=readonly -short -race -count=1 -overlay "$work/$phase.json" -run "^$test$" ./internal/scan
+    if [[ "$phase" == redis ]]; then
+      env GOWORK=off DB_HOST=127.0.0.1 DB_PORT=1 REDIS_HELLO_SCRIPTS="$catalog" \
+        go test -mod=readonly -short -race -count=1 -run '^TestRedisHelloRegisteredModule$' ./internal/scribe
+    fi
     if [[ ${POLICY_EVIDENCE_SUITES:-0} == 1 ]]; then
       env GOWORK=off DB_HOST=127.0.0.1 DB_PORT=1 \
         go test -mod=readonly -short -race -count=1 ./internal/scribe/... ./internal/scan/... ./modules/nmap/...
@@ -79,6 +97,10 @@ run_scanner() {
 run_scanner mysql "${POLICY_EVIDENCE_MYSQL_SCANNER:-}" "${POLICY_EVIDENCE_MYSQL_CATALOG:-}" "$scanner_mysql" "$scripts_mysql" TestMySQLGreetingSourceAndAdmission
 run_scanner tls "${POLICY_EVIDENCE_TLS_SCANNER:-}" "${POLICY_EVIDENCE_TLS_CATALOG:-}" "$scanner_tls" "$scripts_tls" TestTLSNegotiationCommunityProfileAdmissionEndToEnd
 run_scanner smb "${POLICY_EVIDENCE_SMB_SCANNER:-}" "${POLICY_EVIDENCE_SMB_CATALOG:-}" "$scanner_smb" "$scripts_smb" TestRegisteredSMBNegotiateCommunityProfilePolicyArgs
+
+run_scanner redis "${POLICY_EVIDENCE_REDIS_SCANNER:-}" "${POLICY_EVIDENCE_REDIS_CATALOG:-}" "$scanner_redis" "$scripts_redis" TestRedisHelloSourceSubmission
+run_scanner sql "${POLICY_EVIDENCE_SQL_SCANNER:-}" "${POLICY_EVIDENCE_SQL_CATALOG:-}" "$scanner_sql" "$scripts_sql" TestTDSPreloginBuildCommunityLoopbackAndSourcePayload
+run_scanner nginx "${POLICY_EVIDENCE_NGINX_SCANNER:-}" "${POLICY_EVIDENCE_NGINX_CATALOG:-}" "$scanner_nginx" "$scripts_nginx" TestHttpServerReleaseScannerAdmissionAndMapping
 
 echo "== Community API and disposable PostgreSQL"
 checkout Sirius sirius "$sirius_profiles"

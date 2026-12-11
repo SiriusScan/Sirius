@@ -158,3 +158,47 @@ test("keeps independent source snapshots and allowlists evidence and web referen
   ]);
   assert.equal(legacy?.snapshot, undefined);
 });
+
+void test("attaches Scribe details to scribe snapshots and keeps informational candidates", () => {
+  const findings = normalizeHostFindings([
+    row({
+      VID: "SIRIUS-REVIEW-FIXTURE-1",
+      source: "scribe",
+      RiskScore: 0,
+      finding: {
+        title: "Fixture review candidate",
+        severity: "info",
+        tags: ["patch-review"],
+        metadata: {
+          evidence: "fixture banner",
+          engine: "scribe",
+          module_id: "fixture-module",
+          module_sha256: "abcdef0123456789",
+          verdict: "unknown",
+          review: true,
+          related_cve: "CVE-2099-0001",
+          data: { version: "1.2.3" },
+        },
+      },
+    }),
+    row({ VID: "FIXTURE-2", finding: { title: "Plain", metadata: { evidence: "x" } } }),
+  ]);
+  assert.equal(findings.length, 2);
+  const candidate = findings.find((f) => f.cve === "SIRIUS-REVIEW-FIXTURE-1");
+  assert.ok(candidate);
+  assert.equal(candidate.severity, "INFORMATIONAL");
+  assert.deepEqual(candidate.sources, ["scribe"]);
+  const snapshot = candidate.observations[0]?.snapshot;
+  assert.deepEqual(snapshot?.evidence, [{ label: "Evidence", text: "fixture banner" }]);
+  assert.deepEqual(snapshot?.scribe, {
+    moduleId: "fixture-module",
+    moduleSha256: "abcdef0123456789",
+    verdict: "unknown",
+    needsReview: true,
+    relatedCve: "CVE-2099-0001",
+    relatedCveUrl: "https://www.cve.org/CVERecord?id=CVE-2099-0001",
+    data: [{ key: "version", value: "1.2.3" }],
+  });
+  const plain = findings.find((f) => f.cve === "FIXTURE-2");
+  assert.equal(plain?.observations[0]?.snapshot?.scribe, undefined);
+});

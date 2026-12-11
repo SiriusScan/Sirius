@@ -69,7 +69,7 @@ If `NSE_AUTO_UPDATE=true` and `AGENT_TEMPLATE_AUTO_SYNC=true` (the defaults):
 
 #### Case B: Older install (engine image predates the runtime module channel)
 
-Older `sirius-engine` images do not fetch `sirius-nse` at runtime, do not include the embedded Scribe runtime, and do not auto-enroll new default modules into built-in profiles. Upgrade the container stack first:
+Older `sirius-engine` images do not fetch `sirius-scripts` (formerly `sirius-nse`) at runtime, do not include the embedded Scribe runtime, and do not auto-enroll new default modules into built-in profiles. Upgrade the container stack first:
 
 ```bash
 # Standard Compose deployment (uses IMAGE_TAG:-latest)
@@ -92,12 +92,12 @@ If `.env` pins an older release tag in `IMAGE_TAG` (for example a pre-channel ta
    AGENT_TEMPLATE_AUTO_SYNC=false
    ```
 
-   When `NSE_AUTO_UPDATE=false`, `app-scanner` performs zero network fetches and loads NSE scripts and Scribe modules exclusively from `NSE_BASE_PATH` (`/sirius-nse`, baked at build time from `SIRIUS_NSE_COMMIT_SHA`). When `AGENT_TEMPLATE_AUTO_SYNC=false`, `app-agent` skips automatic periodic template network syncs. To deliver new checks in a fully air-gapped environment, pull or import a newer `sirius-engine` image.
+   When `NSE_AUTO_UPDATE=false`, `app-scanner` performs zero network fetches and loads NSE scripts and Scribe modules exclusively from `NSE_BASE_PATH` (`/sirius-scripts`, baked at build time from `SIRIUS_NSE_COMMIT_SHA`). When `AGENT_TEMPLATE_AUTO_SYNC=false`, `app-agent` skips automatic periodic template network syncs. To deliver new checks in a fully air-gapped environment, pull or import a newer `sirius-engine` image.
 
 2. **Use an internal Git mirror with controlled promotion**:
 
    ```dotenv
-   NSE_REPO_URL=https://git.internal.example/security/sirius-nse.git
+   NSE_REPO_URL=https://git.internal.example/security/sirius-scripts.git
    NSE_REPO_REF=v2026.12.01
    NSE_AUTO_UPDATE=true
    NSE_SYNC_INTERVAL=1h
@@ -116,8 +116,8 @@ If `.env` pins an older release tag in `IMAGE_TAG` (for example a pre-channel ta
 
 | Module Type | Runtime | Upstream Repository | Engine Location | Default Enrollment |
 | --- | --- | --- | --- | --- |
-| **NSE scripts** | Nmap Scripting Engine (`nmap`), orchestrated by `app-scanner` | `SiriusScan/sirius-nse` | `/sirius-nse` (`scripts/` symlinked at `/usr/local/share/nmap/scripts`) | Listed in `defaults.json` |
-| **Scribe modules** | Embedded Go library (`github.com/SiriusScan/scribe`) linked into `app-scanner` | `SiriusScan/sirius-nse` | `/sirius-nse/scribe/` with `scribe/manifest.json` | `enabled_by_default: true` in `scribe/manifest.json` |
+| **NSE scripts** | Nmap Scripting Engine (`nmap`), orchestrated by `app-scanner` | `SiriusScan/sirius-scripts` | `/sirius-scripts` (`nse/` symlinked at `/usr/local/share/nmap/scripts`) | Listed in `defaults.json` |
+| **Scribe modules** | Embedded Go library (`github.com/SiriusScan/scribe`) linked into `app-scanner` | `SiriusScan/sirius-scripts` | `/sirius-scripts/scribe/` with `scribe/manifest.json` | `enabled_by_default: true` in `scribe/manifest.json` |
 | **Agent templates** | `app-agent` server + remote agents | `SiriusScan/sirius-agent-modules` | Synced by `app-agent` server into Valkey catalog | Managed via agent template catalog |
 
 #### Embedded Scribe Runtime
@@ -126,13 +126,13 @@ Scribe (`github.com/SiriusScan/scribe`) is linked directly into `app-scanner` as
 
 ### Repositories and Layout
 
-#### Scanner Module Repository (`SiriusScan/sirius-nse`)
+#### Scanner Module Repository (`SiriusScan/sirius-scripts`)
 
-At image build time, `sirius-engine/Dockerfile` clones `SiriusScan/sirius-nse` at `SIRIUS_NSE_COMMIT_SHA` into `/sirius-nse` as a full Git checkout owned by the runtime user `sirius`, with `git` installed in the runtime image and no external volume required. That baked checkout is the **offline and fallback baseline**.
+At image build time, `sirius-engine/Dockerfile` clones `SiriusScan/sirius-scripts` at `SIRIUS_NSE_COMMIT_SHA` into `/sirius-scripts` as a full Git checkout owned by the runtime user `sirius`, with `git` installed in the runtime image and no external volume required. That baked checkout is the **offline and fallback baseline**.
 
 ```text
-/sirius-nse/
-├── scripts/               # NSE scripts (symlinked to /usr/local/share/nmap/scripts)
+/sirius-scripts/
+├── nse/                   # NSE scripts (symlinked to /usr/local/share/nmap/scripts)
 ├── manifest.json          # NSE script catalog metadata
 ├── defaults.json          # NSE script IDs automatically run by every built-in scan profile
 └── scribe/
@@ -169,7 +169,7 @@ Sirius uses a two-layer delivery model:
 
 ### Sync Triggers and Intervals
 
-- **Scanner (`sirius-nse` — NSE scripts + Scribe modules)**:
+- **Scanner (`sirius-scripts` — NSE scripts + Scribe modules)**:
   1. **Startup**: fetches `NSE_REPO_URL` at `NSE_REPO_REF` into `NSE_BASE_PATH` (unless `NSE_AUTO_UPDATE=false`) and syncs the catalog to Valkey.
   2. **Periodic**: repeats the fetch and catalog re-sync every `NSE_SYNC_INTERVAL` (default `1h`; `0` disables the periodic timer).
   3. **On-demand**: clicking **Sync modules now** in the UI sends `{"action":"sync_modules"}` over RabbitMQ `scan_control`; `app-scanner` fetches immediately and re-syncs the catalog.
@@ -184,11 +184,11 @@ All seven variables are passed through to `sirius-engine` in `docker-compose.yam
 
 | Variable | Default | Type / Format | Effect |
 | --- | --- | --- | --- |
-| `NSE_REPO_URL` | `https://github.com/SiriusScan/sirius-nse.git` | Git HTTPS URL | Repository containing NSE scripts, `defaults.json`, and `scribe/` modules. |
+| `NSE_REPO_URL` | `https://github.com/SiriusScan/sirius-scripts.git` | Git HTTPS URL | Repository containing NSE scripts, `defaults.json`, and `scribe/` modules. |
 | `NSE_REPO_REF` | `main` | Git branch, tag, or commit SHA | Ref fetched by `app-scanner` on startup, periodic, and on-demand syncs. |
 | `NSE_SYNC_INTERVAL` | `1h` | Go duration (`30m`, `1h`, `0`) | Interval between periodic scanner module checks. `0` disables periodic checks. |
 | `NSE_AUTO_UPDATE` | `true` | Boolean (`true` / `false`) | Set to `false` to disable all scanner network fetches (air-gapped mode). |
-| `NSE_BASE_PATH` | `/sirius-nse` | Container filesystem path | Local checkout directory for `sirius-nse` inside `sirius-engine`. |
+| `NSE_BASE_PATH` | `/sirius-scripts` | Container filesystem path | Local checkout directory for `sirius-scripts` inside `sirius-engine`. |
 | `AGENT_TEMPLATE_SYNC_INTERVAL` | `1h` | Go duration (`30m`, `1h`, `0`) | Interval between periodic agent template repository syncs. `0` disables periodic checks. |
 | `AGENT_TEMPLATE_AUTO_SYNC` | `true` | Boolean (`true` / `false`) | Set to `false` to disable automatic agent template repository syncs. |
 
@@ -196,7 +196,7 @@ Leaving any variable unset preserves the defaults above.
 
 ### Default-Flagged Modules and Built-In Profiles
 
-- **NSE**: `defaults.json` in `sirius-nse` specifies script IDs that `app-scanner` merges into every built-in scan profile (such as `high-risk`) in addition to the profile's own scripts.
+- **NSE**: `defaults.json` in `sirius-scripts` specifies script IDs that `app-scanner` merges into every built-in scan profile (such as `high-risk`) in addition to the profile's own scripts.
 - **Scribe**: every module in `scribe/manifest.json` with `enabled_by_default: true` automatically executes in built-in profiles. Operators can also add specific Scribe modules to custom profiles using the `scribe:<id>` naming convention.
 - **Custom profiles**: a custom profile runs exactly the entries it lists. To have it also run the default-flagged NSE scripts and Scribe modules (including ones published later), add the reserved entry `sirius:defaults` (the **Include Sirius default modules** toggle in the profile editor) or use the wildcard `*`. Profiles without either entry do not pick up newly published default modules.
 - **Entry validation**: each entry is `*`, `sirius:defaults`, `scribe:<id>`, or a single NSE script name. Anything else (comma lists, boolean expressions, option-like strings) is rejected by the API on save and dropped with a warning by the scanner.
@@ -232,18 +232,18 @@ Module fetches are **fail-open to the last known good local checkout**:
 - **Scribe sandboxing**: Scribe executes Lua modules with no `io` or `os` libraries, enforces CPU/memory/time execution budgets, validates module SHA-256 digests against `scribe/manifest.json`, and restricts target network I/O strictly to explicitly declared capabilities (`http.get`, `http.head`, `tcp.exchange`).
 - **Operator change control**: Environments with strict change-management policies can:
   - Pin `NSE_REPO_REF` to a reviewed tag or commit SHA.
-  - Mirror `SiriusScan/sirius-nse` internally and set `NSE_REPO_URL`.
+  - Mirror `SiriusScan/sirius-scripts` internally and set `NSE_REPO_URL`.
   - Set `NSE_AUTO_UPDATE=false` and `AGENT_TEMPLATE_AUTO_SYNC=false` so modules only change when a vetted container image is promoted.
 
 ## Troubleshooting
 
 ### FAQ
 
-**Q: Do I need to mount a volume at `/sirius-nse` in production?**
-A: No. `sirius-engine` ships with a full Git checkout at `/sirius-nse` owned by user `sirius`, and updates it in place at runtime. Volume-mounting `/sirius-nse` is only used in `docker-compose.dev.yaml` for local module authoring.
+**Q: Do I need to mount a volume at `/sirius-scripts` in production?**
+A: No. `sirius-engine` ships with a full Git checkout at `/sirius-scripts` owned by user `sirius`, and updates it in place at runtime. Volume-mounting `/sirius-scripts` is only used in `docker-compose.dev.yaml` for local module authoring.
 
 **Q: What happens if my container restarts after a runtime sync?**
-A: On container recreate, `/sirius-nse` starts from the image-baked `SIRIUS_NSE_COMMIT_SHA` baseline and immediately fetches `NSE_REPO_REF` on startup (when `NSE_AUTO_UPDATE=true`).
+A: On container recreate, `/sirius-scripts` starts from the image-baked `SIRIUS_NSE_COMMIT_SHA` baseline and immediately fetches `NSE_REPO_REF` on startup (when `NSE_AUTO_UPDATE=true`).
 
 **Q: Why did a Scribe check produce a "patch review candidate" record instead of a confirmed vulnerability?**
 A: The module returned verdict `"unknown"` and flagged the target as a review candidate (through `data.patch_review_candidate=true` or the `review` rule in its manifest entry): the target matched exposure indicators that need local patch verification rather than a definitive remote confirmation.
@@ -254,11 +254,11 @@ A: The module returned verdict `"unknown"` and flagged the target as a review ca
 # Inspect effective module-channel env vars rendered by Compose
 docker compose config | grep -E 'NSE_|AGENT_TEMPLATE_'
 
-# Check current checked-out sirius-nse commit inside running sirius-engine
-docker exec sirius-engine git -C /sirius-nse rev-parse --short HEAD
+# Check current checked-out sirius-scripts commit inside running sirius-engine
+docker exec sirius-engine git -C /sirius-scripts rev-parse --short HEAD
 
 # Inspect scanner and agent module sync logs
-docker compose logs --no-color sirius-engine | grep -Ei 'sync_modules|sirius-nse|scribe|template.*sync'
+docker compose logs --no-color sirius-engine | grep -Ei 'sync_modules|sirius-scripts|scribe|template.*sync'
 
 # Verify RabbitMQ scan_control queue has active consumers
 docker compose exec sirius-rabbitmq rabbitmqctl list_queues name consumers | grep scan_control
@@ -276,8 +276,8 @@ docker compose exec sirius-rabbitmq rabbitmqctl list_queues name consumers | gre
 ### Debugging Steps
 
 1. Confirm effective environment variables inside the container: `docker exec sirius-engine env | grep -E '^(NSE_|AGENT_TEMPLATE_)'`.
-2. Confirm `/sirius-nse` is writable by user `sirius` and has valid Git metadata: `docker exec sirius-engine git -C /sirius-nse status -sb`.
-3. Confirm `scribe/manifest.json` and `defaults.json` exist in `/sirius-nse` and inspect `sirius-engine` logs after clicking **Sync modules now**.
+2. Confirm `/sirius-scripts` is writable by user `sirius` and has valid Git metadata: `docker exec sirius-engine git -C /sirius-scripts status -sb`.
+3. Confirm `scribe/manifest.json` and `defaults.json` exist in `/sirius-scripts` and inspect `sirius-engine` logs after clicking **Sync modules now**.
 
 ### Log Analysis
 

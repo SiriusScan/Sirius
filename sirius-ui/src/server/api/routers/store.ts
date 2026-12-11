@@ -1,18 +1,24 @@
+import { TRPCError } from "@trpc/server";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { z } from "zod";
 import { valkey } from "~/server/valkey";
-import { canonicalizeScriptId as normalizeScriptId } from "~/utils/nseScriptIds";
+import { isReadableKey, isWritableKey } from "./storeKeyAccess";
+import {
+  canonicalizeScriptId as normalizeScriptId,
+  isValidScribeModuleId,
+} from "~/utils/nseScriptIds";
+import {
+  isScribeManifestPresent,
+  parseScribeManifest,
+  parseScribeModuleSource,
+  SCRIBE_MANIFEST_KEY,
+  scribeModuleKey,
+} from "~/utils/scribeModules";
 
 // Key constants to match backend
 const NSE_MANIFEST_KEY = "nse:manifest";
 const NSE_REPO_MANIFEST_KEY = "nse:repo-manifest";
 const NSE_SCRIPT_PREFIX = "nse:script:";
-const ALLOWED_KEY_PREFIXES = ["nse:", "currentScan", "agent_scan:"] as const;
-
-function isAllowedKey(key: string): boolean {
-  return ALLOWED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
-}
-
 type ManifestScriptInfo = {
   id: string;
   name: string;
@@ -134,18 +140,18 @@ export type Repository = z.infer<typeof RepositorySchema>;
 // Default repository to use if none exists
 const DEFAULT_REPOSITORIES = [
   {
-    name: "sirius-nse",
-    url: "https://github.com/SiriusScan/sirius-nse.git",
+    name: "sirius-scripts",
+    url: "https://github.com/SiriusScan/sirius-scripts.git",
   },
 ];
 
 export const storeRouter = createTRPCRouter({
-  // Initialize NSE scripts from the sirius-nse repository
+  // Initialize NSE scripts from the sirius-scripts repository
   // Read NSE scripts status from ValKey (populated by scanner at startup)
   initializeNseScripts: protectedProcedure.mutation(async () => {
     try {
       // ✅ CORRECT: Read from ValKey (scanner populates this at startup)
-      // The scanner manages the sirius-nse repository and syncs to ValKey
+      // The scanner manages the sirius-scripts repository and syncs to ValKey
       const manifestData = await valkey.get(NSE_MANIFEST_KEY);
 
       if (!manifestData) {
@@ -192,7 +198,7 @@ export const storeRouter = createTRPCRouter({
     .input(z.object({ key: z.string() }))
     .query(async ({ input }) => {
       const { key } = input;
-      if (!isAllowedKey(key)) {
+      if (!isReadableKey(key)) {
         throw new Error(`Access denied for key: ${key}`);
       }
       const value = await valkey.get(key);
@@ -204,11 +210,49 @@ export const storeRouter = createTRPCRouter({
     .input(z.object({ key: z.string(), value: z.string() }))
     .mutation(async ({ input }) => {
       const { key, value } = input;
-      if (!isAllowedKey(key)) {
+      if (!isWritableKey(key)) {
         throw new Error(`Write denied for key: ${key}`);
       }
       await valkey.set(key, value);
       return true;
+    }),
+
+  // Scribe module catalog written by the scanner's module channel. An engine
+  // that supports Scribe always publishes the manifest (possibly with no
+  // modules); older engines never write it, which reports `available: false`.
+  // Genuine ValKey read errors are propagated so callers render a retryable
+  // error state instead of falsely claiming the engine is too old.
+  getScribeModules: protectedProcedure.query(async () => {
+    let raw: string | null;
+    try {
+      raw = await valkey.get(SCRIBE_MANIFEST_KEY);
+    } catch (error) {
+      console.error("Failed to read Scribe module manifest:", error);
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Failed to read Scribe module manifest",
+      });
+    }
+    const catalog = parseScribeManifest(raw);
+    return {
+      available: isScribeManifestPresent(raw),
+      commit: catalog.commit,
+      syncedAt: catalog.syncedAt,
+      modules: catalog.modules,
+    };
+  }),
+
+  // Read-only source of one Scribe module.
+  getScribeModuleSource: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().refine(isValidScribeModuleId, "Invalid module id"),
+      })
+    )
+    .query(async ({ input }) => {
+      // scribeModuleKey re-validates the id so no other key can be addressed.
+      const raw = await valkey.get(scribeModuleKey(input.id));
+      return parseScribeModuleSource(raw, input.id);
     }),
 
   // Get NSE scripts from the manifest

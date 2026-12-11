@@ -202,7 +202,7 @@ const RepositoriesTab: React.FC = () => {
           </Label>
           <Input
             id="repoName"
-            placeholder="e.g., sirius-nse"
+            placeholder="e.g., sirius-scripts"
             value={newRepoName}
             onChange={(e) => {
               setNewRepoName(e.target.value);
@@ -221,7 +221,7 @@ const RepositoriesTab: React.FC = () => {
           </Label>
           <Input
             id="repoUrl"
-            placeholder="e.g., https://github.com/SiriusScan/sirius-nse.git"
+            placeholder="e.g., https://github.com/SiriusScan/sirius-scripts.git"
             value={newRepoUrl}
             onChange={(e) => {
               setNewRepoUrl(e.target.value);

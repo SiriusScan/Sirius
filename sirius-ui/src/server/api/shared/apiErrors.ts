@@ -67,6 +67,34 @@ export function requireApiOk(response: Response, message: string): void {
   }
 }
 
+/**
+ * Like `requireApiOk`, but reads a JSON `{ error: string }` detail on 4xx
+ * responses so API validation errors (e.g. HTTP 400) surface in the thrown
+ * error message without leaking 5xx internals or non-JSON bodies.
+ */
+export async function requireApiOkWithDetail(
+  response: Response,
+  message: string,
+): Promise<void> {
+  if (response.ok) return;
+  if (response.status >= 400 && response.status < 500) {
+    try {
+      const body = (await response.json()) as { error?: unknown } | null;
+      const detail = typeof body?.error === "string" ? body.error.trim() : "";
+      if (detail) {
+        throw new ApiRequestError(
+          "HTTP_ERROR",
+          response.status,
+          `${message}: ${detail.slice(0, 300)}`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiRequestError) throw err;
+    }
+  }
+  throw new ApiRequestError("HTTP_ERROR", response.status, message);
+}
+
 export function readApiJson(response: Response): ReturnType<Response["json"]> {
   return response.json().catch(() => {
     throw new ApiRequestError("INVALID_UPSTREAM_RESPONSE", response.status);

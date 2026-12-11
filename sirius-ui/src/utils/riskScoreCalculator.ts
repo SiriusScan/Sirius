@@ -256,6 +256,27 @@ export function normalizeSeverity(raw: string): Severity {
 }
 
 /**
+ * Matches a row's severity against a string or string[] filter value after
+ * normalizing both sides so `"INFO"` matches `"INFORMATIONAL"` and `"info"`.
+ */
+export function matchesSeverityFilter(
+  rowSeverity: unknown,
+  filterValue: unknown
+): boolean {
+  if (filterValue === undefined || filterValue === null || filterValue === "") {
+    return true;
+  }
+  const rowNorm = normalizeSeverity(String(rowSeverity ?? ""));
+  if (Array.isArray(filterValue)) {
+    if (filterValue.length === 0) return true;
+    return filterValue.some(
+      (entry) => normalizeSeverity(String(entry ?? "")) === rowNorm
+    );
+  }
+  return normalizeSeverity(String(filterValue)) === rowNorm;
+}
+
+/**
  * Get a numeric priority for a severity value (for sorting).
  * Higher number = higher severity.
  */
@@ -334,26 +355,57 @@ export function getCVSSBarColor(score: number): string {
 /* ------------------------------------------------------------------ */
 
 /**
+ * Extracts the highest finite CVSS/risk score from a host's embedded
+ * vulnerabilities or precomputed `maxCvss`, returning `undefined` when
+ * no CVSS data is available (so `getRiskLevel` can fall back to counts).
+ */
+export function getHostMaxCvss(host: {
+  maxCvss?: number;
+  vulnerabilities?: ReadonlyArray<{ riskScore?: number | null }>;
+}): number | undefined {
+  if (host.vulnerabilities && host.vulnerabilities.length > 0) {
+    let max: number | undefined;
+    for (const v of host.vulnerabilities) {
+      const score = v.riskScore;
+      if (typeof score === "number" && Number.isFinite(score) && score >= 0) {
+        max = max === undefined ? score : Math.max(max, score);
+      }
+    }
+    return max;
+  }
+  if (
+    typeof host.maxCvss === "number" &&
+    Number.isFinite(host.maxCvss) &&
+    host.maxCvss >= 0
+  ) {
+    return host.maxCvss;
+  }
+  return undefined;
+}
+
+/**
  * Determine a host's risk level from the highest CVSS score (preferred)
  * or a vulnerability count fallback.
  *
  * This is the **single source of truth** for CVSS-to-risk mapping
  * plus the count-based heuristic used when detailed CVSS data is
- * unavailable.
+ * unavailable. Any defined finite `maxCvss >= 0` is authoritative
+ * (including `0`, which returns `"info"` regardless of `vulnCount`).
  *
  * @param maxCvss    Highest CVSS score among the host's vulnerabilities (0-10).
- * @param vulnCount  Total vulnerability count (used as fallback).
+ * @param vulnCount  Total vulnerability count (used as fallback when `maxCvss` is undefined).
  * @returns Canonical risk level string: "critical" | "high" | "medium" | "low" | "info"
  */
 export function getRiskLevel(maxCvss?: number, vulnCount?: number): string {
-  // Prefer CVSS-based determination
-  if (maxCvss !== undefined && maxCvss > 0) {
+  // Prefer CVSS-based determination whenever a finite non-negative score is provided
+  if (maxCvss !== undefined && Number.isFinite(maxCvss) && maxCvss >= 0) {
     if (maxCvss >= 9.0) return "critical";
     if (maxCvss >= 7.0) return "high";
     if (maxCvss >= 4.0) return "medium";
-    return "low";
+    if (maxCvss > 0) return "low";
+    return "info";
   }
-  // Fallback: count-based heuristic
+  // Fallback: count-based heuristic (only when CVSS data is unavailable)
   const count = vulnCount ?? 0;
   if (count > 50) return "critical";
   if (count > 20) return "high";

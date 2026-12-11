@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { API_BASE_URL, apiFetch } from "~/server/api/shared/apiClient";
 import { readApiJson, requireApiOk } from "~/server/api/shared/apiErrors";
+import { encodePathSegment } from "~/server/api/shared/pathSegment";
 
 // Script interfaces
 export interface Script {
@@ -63,8 +64,9 @@ export const scriptsRouter = createTRPCRouter({
   getScript: protectedProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "script id");
       try {
-        const response = await apiFetch(`${API_BASE_URL}/scripts/${input.id}`);
+        const response = await apiFetch(`${API_BASE_URL}/scripts/${idSegment}`);
 
         if (response.status === 404) {
           return null;
@@ -88,8 +90,9 @@ export const scriptsRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "script id");
       try {
-        const response = await apiFetch(`${API_BASE_URL}/scripts/${input.id}`, {
+        const response = await apiFetch(`${API_BASE_URL}/scripts/${idSegment}`, {
           method: "PUT",
           body: JSON.stringify(input.content),
         });
@@ -128,8 +131,9 @@ export const scriptsRouter = createTRPCRouter({
   deleteScript: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "script id");
       try {
-        const response = await apiFetch(`${API_BASE_URL}/scripts/${input.id}`, {
+        const response = await apiFetch(`${API_BASE_URL}/scripts/${idSegment}`, {
           method: "DELETE",
         });
 

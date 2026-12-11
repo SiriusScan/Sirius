@@ -177,6 +177,25 @@ export const RepositoriesTab: React.FC = () => {
   ) => {
     switch (status) {
       case "synced":
+        // The agent server keeps the last imported templates when a later
+        // fetch fails and reports that with a "stale:" message.
+        if (errorMessage?.trim().toLowerCase().startsWith("stale:")) {
+          return (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge className="cursor-help border-amber-500/50 bg-amber-500/10 text-amber-400">
+                    <AlertCircle className="mr-1 h-3 w-3" />
+                    Synced (stale)
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-md border-amber-500/50 bg-amber-950/90 text-amber-200">
+                  <p className="text-sm">{errorMessage}</p>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          );
+        }
         return (
           <Badge className="border-green-500/50 bg-green-500/10 text-green-400">
             <CheckCircle className="mr-1 h-3 w-3" />

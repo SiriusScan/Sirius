@@ -1,22 +1,38 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/SiriusScan/go-api/sirius/store"
+	"github.com/gofiber/fiber/v2"
 )
 
 func TestNormalizeTemplateEnabledScripts(t *testing.T) {
 	t.Parallel()
 
+	longestModuleID := "scribe:" + strings.Repeat("a", 128)
 	tests := []struct {
 		name     string
 		input    []string
 		expected []string
 	}{
 		{
+			name:     "keeps plain NSE names",
+			input:    []string{"http-title"},
+			expected: []string{"http-title"},
+		},
+		{
 			name:     "canonicalizes path-based script refs",
-			input:    []string{"scripts/http-title.nse", " vulners ", "custom/smb-vuln-ms17-010.nse"},
-			expected: []string{"http-title", "vulners", "smb-vuln-ms17-010"},
+			input:    []string{"scripts/http-title.nse", " vulners ", "custom/ssl-cert.NSE/"},
+			expected: []string{"http-title", "vulners", "ssl-cert"},
 		},
 		{
 			name:     "deduplicates canonical collisions",
@@ -24,14 +40,47 @@ func TestNormalizeTemplateEnabledScripts(t *testing.T) {
 			expected: []string{"http-title"},
 		},
 		{
-			name:     "wildcard wins over explicit refs",
-			input:    []string{"scripts/http-title.nse", "*", "vulners"},
+			name:     "wildcard replaces NSE names and defaults",
+			input:    []string{"scripts/http-title.nse", "*", "vulners", "sirius:defaults", "*"},
 			expected: []string{"*"},
+		},
+		{
+			name:     "wildcard retains distinct Scribe references in order",
+			input:    []string{"scribe:z", "scripts/foo.nse", "*", "scribe:a", "scribe:z", "sirius:defaults", "*"},
+			expected: []string{"*", "scribe:z", "scribe:a"},
+		},
+		{
+			name:     "keeps defaults alongside explicit refs",
+			input:    []string{"scripts/foo.nse", " sirius:defaults ", "scribe:x", "sirius:defaults"},
+			expected: []string{"foo", "sirius:defaults", "scribe:x"},
+		},
+		{
+			name:     "keeps NSE punctuation and length",
+			input:    []string{"A.b_C-d+1", strings.Repeat("a", 128)},
+			expected: []string{"A.b_C-d+1", strings.Repeat("a", 128)},
+		},
+		{
+			name: "empty slice",
+		},
+		{
+			name:     "only blank entries",
+			input:    []string{"", " \t"},
+			expected: []string{},
 		},
 		{
 			name:     "drops empty values",
 			input:    []string{"", "   ", "scripts/banner.nse"},
 			expected: []string{"banner"},
+		},
+		{
+			name:     "preserves valid Scribe references after trimming",
+			input:    []string{" scribe:0.sample_module.nse \t", longestModuleID},
+			expected: []string{"scribe:0.sample_module.nse", longestModuleID},
+		},
+		{
+			name:     "deduplicates mixed references in order",
+			input:    []string{"scripts/foo.nse", "scribe:foo", "bar", " scribe:foo ", "scribe:bar", "foo"},
+			expected: []string{"foo", "scribe:foo", "bar", "scribe:bar"},
 		},
 	}
 
@@ -39,7 +88,10 @@ func TestNormalizeTemplateEnabledScripts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := normalizeTemplateEnabledScripts(tt.input)
+			got, err := normalizeTemplateEnabledScripts(tt.input)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !reflect.DeepEqual(got, tt.expected) {
 				t.Fatalf("normalizeTemplateEnabledScripts(%v) = %v, want %v", tt.input, got, tt.expected)
 			}
@@ -47,17 +99,267 @@ func TestNormalizeTemplateEnabledScripts(t *testing.T) {
 	}
 }
 
-func TestNormalizeTemplateMutatesEnabledScripts(t *testing.T) {
+func TestScribeOnlyVulnerabilityTemplate(t *testing.T) {
 	t.Parallel()
 
 	template := &Template{
-		EnabledScripts: []string{"scripts/http-title.nse", "http-title", "vulners"},
+		ID:             "scribe-only",
+		Name:           "Scribe only",
+		EnabledScripts: []string{" scribe:sample-module "},
+		ScanOptions:    TemplateOptions{ScanTypes: []string{"vulnerability"}},
 	}
 
-	normalizeTemplate(template)
+	if err := normalizeTemplate(template); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTemplate(template); err != nil {
+		t.Fatal(err)
+	}
 
-	expected := []string{"http-title", "vulners"}
+	expected := []string{"scribe:sample-module"}
 	if !reflect.DeepEqual(template.EnabledScripts, expected) {
 		t.Fatalf("normalizeTemplate() enabled scripts = %v, want %v", template.EnabledScripts, expected)
+	}
+}
+
+func TestTemplateWritesWarnAndFailOpenOnInvalidScriptEntries(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		scripts    []string
+		wantStatus int
+		wantSaved  []string
+	}{
+		{"invalid Scribe ID skipped with warning", http.MethodPost, "/templates/", []string{"scribe:Foo", "http-title"}, http.StatusCreated, []string{"http-title"}},
+		{"comma expression skipped with warning", http.MethodPost, "/templates/", []string{"a,b"}, http.StatusCreated, []string{}},
+		{"boolean expression after wildcard skipped", http.MethodPut, "/templates/test", []string{"*", "default and safe"}, http.StatusOK, []string{"*"}},
+		{"unknown namespace skipped", http.MethodPost, "/templates/", []string{"sirius:other", "scribe:valid-mod"}, http.StatusCreated, []string{"scribe:valid-mod"}},
+		{"NSE glob preserved", http.MethodPost, "/templates/", []string{"http-vuln-*", "ssl-*"}, http.StatusCreated, []string{"http-vuln-*", "ssl-*"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := &templateStoreFixture{values: make(map[string]string)}
+			const key = templateKeyPrefix + "test"
+			if tt.method == http.MethodPut {
+				state.values[key] = `{"id":"test","type":"custom","enabled_scripts":["scribe:x"]}`
+			}
+			body, err := json.Marshal(Template{
+				ID:             "test",
+				Name:           "Test template",
+				EnabledScripts: tt.scripts,
+				ScanOptions:    TemplateOptions{ScanTypes: []string{"vulnerability"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved Template
+			requestTemplate(t, newTemplateTestApp(state), tt.method, tt.path, string(body), tt.wantStatus, &saved)
+			if !reflect.DeepEqual(saved.EnabledScripts, tt.wantSaved) && !(len(saved.EnabledScripts) == 0 && len(tt.wantSaved) == 0) {
+				t.Errorf("saved scripts = %v, want %v", saved.EnabledScripts, tt.wantSaved)
+			}
+		})
+	}
+}
+
+func TestNormalizeTemplateRejectsInvalidScriptEntries(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, entry string }{
+		{"empty Scribe ID", "scribe:"},
+		{"uppercase Scribe ID", "scribe:Foo"},
+		{"slash in Scribe ID", "scribe:foo/bar"},
+		{"space in Scribe ID", "scribe:foo bar"},
+		{"punctuation starts Scribe ID", "scribe:.foo"},
+		{"overlong Scribe ID", "scribe:" + strings.Repeat("a", 129)},
+		{"uppercase namespace", "Scribe:x"},
+		{"unknown Sirius entry", "sirius:other"},
+		{"uppercase defaults", "sirius:Defaults"},
+		{"double NSE suffix", "scripts/http-title.nse.NSE/"},
+		{"colon in path", "scripts:old/foo.nse"},
+		{"namespaced basename", "scripts/scribe:x"},
+		{"comma expression", "a,b"},
+		{"boolean expression", "default and safe"},
+		{"double dots in NSE name", "http..foo"},
+		{"punctuation starts NSE name", "-foo"},
+		{"overlong NSE name", strings.Repeat("a", 129)},
+		{"invalid path basename", "scripts/a,b.NSE"},
+		{"empty NSE basename", "scripts/.nse"},
+		{"all slashes", "///"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := normalizeTemplateEnabledScripts([]string{"*", tt.entry})
+			if err == nil || !strings.Contains(err.Error(), tt.entry) {
+				t.Fatalf("error = %v, want it to name %q", err, tt.entry)
+			}
+		})
+	}
+}
+
+type templateStoreFixture struct {
+	store.KVStore
+	values map[string]string
+}
+
+func (s *templateStoreFixture) GetValue(_ context.Context, key string) (store.ValkeyResponse, error) {
+	value, ok := s.values[key]
+	if !ok {
+		return store.ValkeyResponse{}, store.ErrKeyNotFound
+	}
+	return store.ValkeyResponse{Message: store.ValkeyValue{Value: value}}, nil
+}
+
+func (s *templateStoreFixture) SetValue(_ context.Context, key, value string) error {
+	s.values[key] = value
+	return nil
+}
+
+func (s *templateStoreFixture) DeleteValue(_ context.Context, key string) error {
+	delete(s.values, key)
+	return nil
+}
+
+func (s *templateStoreFixture) Close() error { return nil }
+
+func newTemplateTestApp(state *templateStoreFixture) *fiber.App {
+	openStore := func() (store.KVStore, error) { return state, nil }
+	app := fiber.New()
+	app.Get("/templates/", func(c *fiber.Ctx) error { return getTemplates(c, openStore) })
+	app.Get("/templates/:id", func(c *fiber.Ctx) error { return getTemplate(c, openStore) })
+	app.Post("/templates/", func(c *fiber.Ctx) error { return createTemplate(c, openStore) })
+	app.Put("/templates/:id", func(c *fiber.Ctx) error { return updateTemplate(c, openStore) })
+	app.Delete("/templates/:id", func(c *fiber.Ctx) error { return deleteTemplate(c, openStore) })
+	return app
+}
+
+func requestTemplate(t *testing.T, app *fiber.App, method, path, body string, wantStatus int, result any) {
+	t.Helper()
+
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("%s %s status = %d, want %d", method, path, resp.StatusCode, wantStatus)
+	}
+	if result != nil {
+		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTemplateWildcardPreservesExplicitModules(t *testing.T) {
+	t.Parallel()
+
+	const key = templateKeyPrefix + "test"
+	const body = `{"id":"test","name":"Test template","enabled_scripts":["scribe:z","*","http-title","sirius:defaults","scribe:x","scribe:z"],"scan_options":{"scan_types":["vulnerability"]}}`
+	want := []string{"*", "scribe:z", "scribe:x"}
+
+	for _, tt := range []struct {
+		name, method, path string
+		status             int
+	}{
+		{"create", http.MethodPost, "/templates/", http.StatusCreated},
+		{"update", http.MethodPut, "/templates/test", http.StatusOK},
+		{"get", http.MethodGet, "/templates/test", http.StatusOK},
+		{"list", http.MethodGet, "/templates/", http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := &templateStoreFixture{values: make(map[string]string)}
+			if tt.method != http.MethodPost {
+				state.values[key] = body
+				state.values[templateListKey] = `{"templates":["test"]}`
+			}
+
+			var result Template
+			if tt.name == "list" {
+				var templates []Template
+				requestTemplate(t, newTemplateTestApp(state), tt.method, tt.path, "", tt.status, &templates)
+				if len(templates) == 0 || templates[0].ID != "test" {
+					t.Fatalf("missing test template in %v", templates)
+				}
+				result = templates[0]
+			} else {
+				requestTemplate(t, newTemplateTestApp(state), tt.method, tt.path, body, tt.status, &result)
+			}
+			if !reflect.DeepEqual(result.EnabledScripts, want) {
+				t.Fatalf("enabled scripts = %v, want %v", result.EnabledScripts, want)
+			}
+			if tt.method == http.MethodPost || tt.method == http.MethodPut {
+				var stored Template
+				if err := json.Unmarshal([]byte(state.values[key]), &stored); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(stored.EnabledScripts, want) {
+					t.Fatalf("stored scripts = %v, want %v", stored.EnabledScripts, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyTemplateCanBeReadRepairedOrDeleted(t *testing.T) {
+	const key = templateKeyPrefix + "legacy"
+	const raw = `{"id":"legacy","name":"Legacy template","type":"custom","enabled_scripts":["scribe:Foo","a,b","scribe:x"],"scan_options":{"scan_types":["vulnerability"]}}`
+	const repaired = `{"name":"Repaired template","enabled_scripts":["sirius:defaults","scribe:x"],"scan_options":{"scan_types":["vulnerability"]}}`
+
+	var logs bytes.Buffer
+	originalLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(originalLogger) })
+
+	for _, action := range []string{"list", "get", "update", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			logs.Reset()
+			state := &templateStoreFixture{values: map[string]string{
+				key:             raw,
+				templateListKey: `{"templates":["legacy"]}`,
+			}}
+			app := newTemplateTestApp(state)
+			var result Template
+			switch action {
+			case "list":
+				var templates []Template
+				requestTemplate(t, app, http.MethodGet, "/templates/", "", http.StatusOK, &templates)
+				if len(templates) == 0 || templates[0].ID != "legacy" {
+					t.Fatalf("missing legacy template in %v", templates)
+				}
+				result = templates[0]
+			case "get":
+				requestTemplate(t, app, http.MethodGet, "/templates/legacy", "", http.StatusOK, &result)
+			case "update":
+				requestTemplate(t, app, http.MethodPut, "/templates/legacy", repaired, http.StatusOK, &result)
+				if err := json.Unmarshal([]byte(state.values[key]), &result); err != nil {
+					t.Fatal(err)
+				}
+				if want := []string{"sirius:defaults", "scribe:x"}; !reflect.DeepEqual(result.EnabledScripts, want) {
+					t.Fatalf("repaired scripts = %v, want %v", result.EnabledScripts, want)
+				}
+			case "delete":
+				requestTemplate(t, app, http.MethodDelete, "/templates/legacy", "", http.StatusNoContent, nil)
+				if _, exists := state.values[key]; exists || state.values[templateListKey] != `{"templates":[]}` {
+					t.Fatalf("legacy template still present in store: %v", state.values)
+				}
+			}
+			if action == "get" || action == "list" {
+				if want := []string{"scribe:x"}; !reflect.DeepEqual(result.EnabledScripts, want) {
+					t.Fatalf("enabled scripts = %v, want %v", result.EnabledScripts, want)
+				}
+				if state.values[key] != raw {
+					t.Fatal("read modified the stored profile")
+				}
+			}
+			if log := logs.String(); strings.Count(log, "level=WARN") != 1 || !strings.Contains(log, "template_id=legacy") ||
+				!strings.Contains(log, "scribe:Foo") || !strings.Contains(log, "a,b") {
+				t.Fatalf("expected one warning for both invalid entries, got %s", log)
+			}
+		})
 	}
 }

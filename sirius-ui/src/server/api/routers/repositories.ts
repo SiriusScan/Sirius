@@ -3,6 +3,7 @@ import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import type { Repository, SyncStatus } from "~/types/repositoryTypes";
 import { API_BASE_URL, apiFetch } from "~/server/api/shared/apiClient";
 import { readApiJson, requireApiOk } from "~/server/api/shared/apiErrors";
+import { encodePathSegment } from "~/server/api/shared/pathSegment";
 
 // Zod schemas for validation
 const addRepositorySchema = z.object({
@@ -75,10 +76,11 @@ export const repositoriesRouter = createTRPCRouter({
   update: protectedProcedure
     .input(updateRepositorySchema)
     .mutation(async ({ input }): Promise<Repository> => {
+      const { id, ...updates } = input;
+      const idSegment = encodePathSegment(id, "repository id");
       try {
-        const { id, ...updates } = input;
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/repositories/${id}`,
+          `${API_BASE_URL}/api/agent-templates/repositories/${idSegment}`,
           {
             method: "PUT",
             headers: {
@@ -101,9 +103,10 @@ export const repositoriesRouter = createTRPCRouter({
   delete: protectedProcedure
     .input(repositoryIdSchema)
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "repository id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/repositories/${input.id}`,
+          `${API_BASE_URL}/api/agent-templates/repositories/${idSegment}`,
           {
             method: "DELETE",
           }
@@ -122,9 +125,10 @@ export const repositoriesRouter = createTRPCRouter({
   sync: protectedProcedure
     .input(repositoryIdSchema)
     .mutation(async ({ input }) => {
+      const idSegment = encodePathSegment(input.id, "repository id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/repositories/${input.id}/sync`,
+          `${API_BASE_URL}/api/agent-templates/repositories/${idSegment}/sync`,
           {
             method: "POST",
           }
@@ -143,9 +147,10 @@ export const repositoriesRouter = createTRPCRouter({
   getSyncStatus: protectedProcedure
     .input(repositoryIdSchema)
     .query(async ({ input }): Promise<SyncStatus | null> => {
+      const idSegment = encodePathSegment(input.id, "repository id");
       try {
         const response = await apiFetch(
-          `${API_BASE_URL}/api/agent-templates/repositories/${input.id}/sync-status`
+          `${API_BASE_URL}/api/agent-templates/repositories/${idSegment}/sync-status`
         );
 
         if (response.status === 404) {

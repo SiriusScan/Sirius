@@ -3,6 +3,7 @@ import { api } from "~/utils/api";
 import { Button } from "~/components/lib/ui/button";
 import { Input } from "~/components/lib/ui/input";
 import { type Template } from "~/server/api/routers/templates";
+import { partitionScriptRefs } from "~/utils/nseScriptIds";
 
 interface CustomScanBuilderProps {
   initialTemplateId: string;
@@ -17,6 +18,8 @@ const CustomScanBuilder: React.FC<CustomScanBuilderProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedScripts, setSelectedScripts] = useState<string[]>([]);
+  // Scribe refs and the reserved `sirius:defaults` entry are not NSE scripts.
+  const nseScriptCount = partitionScriptRefs(selectedScripts).nse.length;
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [templateDescription, setTemplateDescription] = useState("");
@@ -250,7 +253,7 @@ const CustomScanBuilder: React.FC<CustomScanBuilderProps> = ({
 
       {/* Selected Count */}
       <div className="text-sm text-violet-300">
-        {selectedScripts.length} script{selectedScripts.length !== 1 ? "s" : ""}{" "}
+        {nseScriptCount} script{nseScriptCount !== 1 ? "s" : ""}{" "}
         selected
       </div>
 

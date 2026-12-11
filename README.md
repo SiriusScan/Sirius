@@ -152,7 +152,7 @@ For production deployments:
 ### Updating Sirius and Detection Modules
 
 - **Container images**: Run `docker compose pull && docker compose up -d` (or include `-f docker-compose.prod.yaml` for production deployments) to pull updated `:latest` images. Older installations must pull an updated image to gain the runtime module channel and embedded Scribe runtime.
-- **Detection modules at runtime**: Current `sirius-engine` images automatically fetch NSE scripts, Scribe modules (`SiriusScan/sirius-nse`), and agent templates (`SiriusScan/sirius-agent-modules`) at startup, periodically (every `1h` by default), and on demand via **Sync modules now** in the UI. The build-time `SIRIUS_NSE_COMMIT_SHA` pin serves as the image-baked fallback and offline baseline rather than the sole source of modules.
+- **Detection modules at runtime**: Current `sirius-engine` images automatically fetch NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) at startup, periodically (every `1h` by default), and on demand via **Sync modules now** in the UI. The build-time `SIRIUS_NSE_COMMIT_SHA` pin serves as the image-baked fallback and offline baseline rather than the sole source of modules.
 - **Air-gapped installs**: Set `NSE_AUTO_UPDATE=false` and `AGENT_TEMPLATE_AUTO_SYNC=false` in `.env` to disable outbound module fetches. See [Module Update Channel & Scribe Runtime](./documentation/dev/architecture/README.module-channel.md) for all environment variables, security notes, and the operator runbook.
 
 ## Troubleshooting

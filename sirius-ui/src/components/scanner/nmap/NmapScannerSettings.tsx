@@ -94,7 +94,7 @@ const NmapScannerSettings: React.FC = () => {
           Network Scanner Settings
         </h3>
         <p className="text-sm text-gray-400">
-          Configure NSE scripts and script repositories for network scanning.
+          Configure NSE scripts, Scribe modules and script repositories for network scanning.
         </p>
       </div>
 

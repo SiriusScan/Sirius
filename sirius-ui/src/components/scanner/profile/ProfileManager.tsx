@@ -71,7 +71,7 @@ const ProfileManager: React.FC = () => {
         <div>
           <h3 className="text-lg font-medium text-white">Profile Management</h3>
           <p className="text-sm text-gray-400">
-            Create and manage scan profiles with custom NSE scripts.
+            Create and manage scan profiles with NSE scripts and Scribe modules.
           </p>
         </div>
         {/* Only show manual initialize button if scripts failed to load or user explicitly wants to reload */}

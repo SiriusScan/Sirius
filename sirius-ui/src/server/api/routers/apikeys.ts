@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { apiClient } from "~/server/api/shared/apiClient";
+import { encodePathSegment } from "~/server/api/shared/pathSegment";
 
 /**
  * TRPC router for managing API keys.
@@ -52,7 +53,8 @@ export const apikeysRouter = createTRPCRouter({
   revokeKey: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input }) => {
-      await apiClient.delete(`/api/v1/keys/${input.id}`);
+      const idSegment = encodePathSegment(input.id, "API key id");
+      await apiClient.delete(`/api/v1/keys/${idSegment}`);
       return { success: true };
     }),
 });

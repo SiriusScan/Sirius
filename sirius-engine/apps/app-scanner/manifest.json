@@ -1,8 +1,8 @@
 {
     "repositories": [
         {
-            "name": "sirius-nse",
-            "url": "https://github.com/SiriusScan/sirius-nse.git"
+            "name": "sirius-scripts",
+            "url": "https://github.com/SiriusScan/sirius-scripts.git"
         }
     ]
 }

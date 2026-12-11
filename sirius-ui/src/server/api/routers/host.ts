@@ -5,6 +5,10 @@ import { storeMockHosts } from "./shared-mock-data";
 import { type VulnerabilitySeverityCounts } from "~/components/VulnerabilityBarGraph";
 import { apiClient as httpClient } from "~/server/api/shared/apiClient";
 import { apiErrorDiagnostics } from "~/server/api/shared/apiErrors";
+import {
+  encodePathSegment,
+  isValidPathSegment,
+} from "~/server/api/shared/pathSegment";
 
 import {
   mockHostData,
@@ -147,7 +151,7 @@ async function fetchHostStatistics(
   hid: string
 ): Promise<HostStatistics | null> {
   try {
-    if (!hid || hid.trim() === "") {
+    if (!hid || !isValidPathSegment(hid)) {
       console.warn("fetchHostStatistics called with invalid ID");
       // Return default empty statistics instead of throwing
       return {
@@ -163,8 +167,9 @@ async function fetchHostStatistics(
         },
       };
     }
+    const hidSegment = encodePathSegment(hid, "host id");
     const response = await httpClient.get<HostStatistics>(
-      `host/statistics/${hid}`
+      `host/statistics/${hidSegment}`
     );
     return response.data;
   } catch (error) {
@@ -471,8 +476,9 @@ export const hostRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ input }) => {
+      const ipSegment = encodePathSegment(input.ip, "host IP");
       try {
-        const response = await httpClient.put(`/host/${input.ip}`, {
+        const response = await httpClient.put(`/host/${ipSegment}`, {
           hostname: input.hostname,
           os: input.os,
           osversion: input.osversion,
@@ -493,11 +499,9 @@ export const hostRouter = createTRPCRouter({
     .input(z.object({ hid: z.string() }))
     .query(async ({ input }) => {
       const { hid } = input;
+      const hidSegment = encodePathSegment(hid, "host id");
       try {
-        if (!hid) {
-          throw new Error("No ID provided");
-        }
-        const response = await httpClient.get<SiriusHost>(`host/${hid}`);
+        const response = await httpClient.get<SiriusHost>(`host/${hidSegment}`);
         const host = response.data;
 
         return host;
@@ -513,6 +517,7 @@ export const hostRouter = createTRPCRouter({
     .input(z.object({ hid: z.string() }))
     .query(async ({ input }) => {
       const { hid } = input;
+      encodePathSegment(hid, "host id");
       return fetchHostStatistics(hid);
     }),
 
@@ -705,14 +710,11 @@ export const hostRouter = createTRPCRouter({
     .input(z.object({ ip: z.string() }))
     .query(async ({ input }) => {
       const { ip } = input;
+      const ipSegment = encodePathSegment(ip, "host IP");
       try {
-        if (!ip) {
-          throw new Error("No IP provided");
-        }
-
         // Call the source-aware API endpoint
         const response = await httpClient.get<HostWithSources>(
-          `host/${ip}/sources`
+          `host/${ipSegment}/sources`
         );
         const hostWithSources = response.data;
 
@@ -735,11 +737,8 @@ export const hostRouter = createTRPCRouter({
     )
     .query(async ({ input }) => {
       const { ip, filter, architecture, publisher } = input;
+      const ipSegment = encodePathSegment(ip, "host IP");
       try {
-        if (!ip) {
-          throw new Error("No IP provided");
-        }
-
         // Build query parameters
         const params = new URLSearchParams();
         if (filter) params.append("filter", filter);
@@ -747,7 +746,7 @@ export const hostRouter = createTRPCRouter({
         if (publisher) params.append("publisher", publisher);
 
         const queryString = params.toString();
-        const url = `host/${ip}/packages${
+        const url = `host/${ipSegment}/packages${
           queryString ? `?${queryString}` : ""
         }`;
 
@@ -764,12 +763,9 @@ export const hostRouter = createTRPCRouter({
     .input(z.object({ ip: z.string() }))
     .query(async ({ input }) => {
       const { ip } = input;
+      const ipSegment = encodePathSegment(ip, "host IP");
       try {
-        if (!ip) {
-          throw new Error("No IP provided");
-        }
-
-        const response = await httpClient.get(`host/${ip}/software-stats`);
+        const response = await httpClient.get(`host/${ipSegment}/software-stats`);
         return response.data;
       } catch (error) {
         console.error("Error fetching host software statistics:", error);
@@ -782,12 +778,9 @@ export const hostRouter = createTRPCRouter({
     .input(z.object({ ip: z.string() }))
     .query(async ({ input }) => {
       const { ip } = input;
+      const ipSegment = encodePathSegment(ip, "host IP");
       try {
-        if (!ip) {
-          throw new Error("No IP provided");
-        }
-
-        const response = await httpClient.get(`host/${ip}/fingerprint`);
+        const response = await httpClient.get(`host/${ipSegment}/fingerprint`);
         return response.data;
       } catch (error) {
         console.error("Error fetching host system fingerprint:", error);
@@ -806,11 +799,8 @@ export const hostRouter = createTRPCRouter({
     )
     .query(async ({ input }) => {
       const { ip, include, enhanced } = input;
+      const ipSegment = encodePathSegment(ip, "host IP");
       try {
-        if (!ip) {
-          throw new Error("No IP provided");
-        }
-
         // Build query parameters for the enhanced endpoint
         const params = new URLSearchParams();
         if (include && include.length > 0) {
@@ -821,7 +811,7 @@ export const hostRouter = createTRPCRouter({
         }
 
         const queryString = params.toString();
-        const url = `host/${ip}${queryString ? `?${queryString}` : ""}`;
+        const url = `host/${ipSegment}${queryString ? `?${queryString}` : ""}`;
 
         const response = await httpClient.get<EnhancedHostData>(url);
         return response.data;
@@ -836,12 +826,9 @@ export const hostRouter = createTRPCRouter({
     .input(z.object({ ip: z.string() }))
     .query(async ({ input }) => {
       const { ip } = input;
+      const ipSegment = encodePathSegment(ip, "host IP");
       try {
-        if (!ip) {
-          throw new Error("No IP provided");
-        }
-
-        const response = await httpClient.get(`host/${ip}/fingerprint`);
+        const response = await httpClient.get(`host/${ipSegment}/fingerprint`);
         return response.data;
       } catch (error) {
         console.error("Error fetching host system fingerprint:", error);
@@ -874,9 +861,13 @@ export const hostRouter = createTRPCRouter({
 
       // Get software stats for each host
       const statsPromises = hosts.map(async (host) => {
+        if (!isValidPathSegment(host.ip)) {
+          return { ip: host.ip, stats: null };
+        }
         try {
+          const ipSegment = encodePathSegment(host.ip, "host IP");
           const statsResponse = await httpClient.get(
-            `host/${host.ip}/software-stats`
+            `host/${ipSegment}/software-stats`
           );
           return { ip: host.ip, stats: statsResponse.data };
         } catch (error) {
@@ -938,14 +929,11 @@ export const hostRouter = createTRPCRouter({
     .input(z.object({ ip: z.string() }))
     .query(async ({ input }) => {
       const { ip } = input;
+      const ipSegment = encodePathSegment(ip, "host IP");
       try {
-        if (!ip) {
-          throw new Error("No IP provided");
-        }
-
         // Get enhanced host data that includes agent metadata with template results
         const response = await httpClient.get<EnhancedHostData>(
-          `host/${ip}?include=metadata&enhanced=true`
+          `host/${ipSegment}?include=metadata&enhanced=true`
         );
 
         if (response.data?.agent_metadata?.template_results) {
@@ -1011,8 +999,16 @@ export const hostRouter = createTRPCRouter({
 
         // Collect software inventory from all hosts
         const inventoryPromises = hosts.map(async (host) => {
+          if (!isValidPathSegment(host.ip)) {
+            return {
+              host_ip: host.ip,
+              hostname: host.hostname,
+              inventory: null,
+            };
+          }
           try {
-            const response = await httpClient.get(`host/${host.ip}/packages`);
+            const ipSegment = encodePathSegment(host.ip, "host IP");
+            const response = await httpClient.get(`host/${ipSegment}/packages`);
             return {
               host_ip: host.ip,
               hostname: host.hostname,
@@ -1173,10 +1169,11 @@ export const hostRouter = createTRPCRouter({
       limit: z.number().int().min(1).max(100).optional(),
     }))
     .query(async ({ input }) => {
+      const ipSegment = encodePathSegment(input.ip, "host IP");
       const params = new URLSearchParams({ view: "accepted_reports" });
       if (input.cursor) params.set("cursor", input.cursor);
       if (input.limit !== undefined) params.set("limit", String(input.limit));
-      const path = `/host/${encodeURIComponent(input.ip)}/history`;
+      const path = `/host/${ipSegment}/history`;
       const response = await httpClient.get<unknown>(path, {
         params,
         validateStatus: () => true,
@@ -1213,9 +1210,11 @@ export const hostRouter = createTRPCRouter({
       }),
     )
     .query(async ({ input }) => {
+      const ipSegment = encodePathSegment(input.ip, "host IP");
+      const vulnIdSegment = encodePathSegment(input.vulnId, "vulnerability id");
       try {
         const response = await httpClient.get(
-          `/host/${input.ip}/vulnerability/${input.vulnId}/history`,
+          `/host/${ipSegment}/vulnerability/${vulnIdSegment}/history`,
         );
         return response.data as {
           host_ip: string;

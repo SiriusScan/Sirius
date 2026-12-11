@@ -45,7 +45,7 @@ This checklist defines the exact ordered steps and verified repository pin surfa
 
 ## When to Use
 
-- **Shipping the module-channel and Scribe integration**: Follow every phase in order once the component PRs in `app-scanner`, `app-agent`, and `sirius-nse` have merged.
+- **Shipping the module-channel and Scribe integration**: Follow every phase in order once the component PRs in `app-scanner`, `app-agent`, and `sirius-scripts` have merged.
 - **Preparing a follow-up engine pin bump**: Reference the verified pin-surface table and `core-manifest` constraints before opening a pin PR.
 - **Evaluating Scribe release evidence**: Use the Scribe evidence section when running `go run . --mode scribe-evidence` against a release inventory and lineage receipt.
 - **Avoid When**: You only need operator instructions for running or configuring Sirius; see `documentation/dev/architecture/README.module-channel.md`.
@@ -68,7 +68,7 @@ Merge component changes in dependency order and record the exact values below be
    - Merge to `main` and record `<TODO_APP_AGENT_COMMIT_SHA>` (full 40-char SHA).
    - From `app-agent/go.mod` at that commit, record `go_api_version` (`<TODO_AGENT_GO_API_VERSION>`) and `go_api_commit` (`<TODO_AGENT_GO_API_COMMIT_SHA>`).
    - From `app-agent/enrollment/version.go` at that commit, record `ProtocolVersion` (`<TODO_AGENT_PROTOCOL_VERSION>`) and `AdmissionContractVersion` (`<TODO_AGENT_ADMISSION_VERSION>`).
-4. **`SiriusScan/sirius-nse`** (`defaults.json`, `scribe/manifest.json`, and baseline Scribe/NSE content):
+4. **`SiriusScan/sirius-scripts`** (`defaults.json`, `scribe/manifest.json`, and baseline Scribe/NSE content):
    - Merge to `main` and record `<TODO_SIRIUS_NSE_COMMIT_SHA>` (full 40-char SHA).
 5. **Parallel `SiriusScan/Sirius` PRs**:
    - Ensure the Compose/docs slice (this branch), `sirius-api/` slice, and `sirius-ui/` slice are merged to `main` (or rebase the pin-bump branch onto them).
@@ -106,7 +106,7 @@ Update every required pin surface in **one atomic commit/PR** (never use floatin
    - Note: if `pingpp_version` / `PINGPP_COMMIT_SHA` changed, also update the assertions at `scripts/test-core-manifest.sh:189-192`.
 
 6. **`documentation/dev-notes/SHA-AUDIT-2026-04.md`** (append after `line 315`, before `## Risk register` at `line 317`):
-   - Do not modify historical rows. Append a new dated follow-up section recording previous vs. new SHAs for `app-scanner`, `app-agent`, and `sirius-nse`, linked upstream PRs, and the locked `go-api`, `pingpp`, and `scribe` module versions.
+   - Do not modify historical rows. Append a new dated follow-up section recording previous vs. new SHAs for `app-scanner`, `app-agent`, and `sirius-scripts`, linked upstream PRs, and the locked `go-api`, `pingpp`, and `scribe` module versions.
 
 ### Phase 3: Local Pre-PR Verification
 

@@ -63,7 +63,7 @@ services:
       # Add app administrator from separate repository
       - ../minor-projects/app-administrator:/app-administrator
       # Note: UI reads NSE scripts from ValKey (populated by scanner)
-      # No sirius-nse volume mount needed - scanner manages repos independently
+      # The UI reads the scanner's catalog from Valkey.
     environment:
       - NODE_ENV=development
       - NEXT_TELEMETRY_DISABLED=1
@@ -176,7 +176,7 @@ services:
       - ../minor-projects/app-scanner:/app-scanner
       - ../minor-projects/app-terminal:/app-terminal
       - ../minor-projects/go-api:/go-api
-      - ../minor-projects/sirius-nse:/sirius-nse
+      - ../minor-projects/sirius-scripts:/sirius-scripts
       - ../minor-projects/sirius-agent-modules:/app-agent/sirius-agent-modules
       # Add system monitor from separate repository
       - ../minor-projects/app-system-monitor:/system-monitor
@@ -198,6 +198,11 @@ services:
       # Scanner/agent API base (canonical SIRIUS_API_URL; API_BASE_URL mirrors it in base compose)
       - SIRIUS_API_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
       - API_BASE_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
+      - NSE_REPO_URL=${NSE_REPO_URL:-https://github.com/SiriusScan/sirius-scripts.git}
+      - NSE_REPO_REF=${NSE_REPO_REF:-main}
+      - NSE_SYNC_INTERVAL=${NSE_SYNC_INTERVAL:-1h}
+      - NSE_AUTO_UPDATE=${NSE_AUTO_UPDATE:-true}
+      - NSE_BASE_PATH=${NSE_BASE_PATH:-/sirius-scripts}
       - AGENT_ID=sirius-engine
       - HOST_ID=sirius-engine
       - ENABLE_SCRIPTING=true

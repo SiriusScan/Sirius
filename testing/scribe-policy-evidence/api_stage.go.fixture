@@ -1,0 +1,78 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+
+	"github.com/SiriusScan/go-api/sirius/migrate"
+	"github.com/SiriusScan/go-api/sirius/postgres"
+	"github.com/SiriusScan/sirius-api/handlers"
+	"github.com/gofiber/fiber/v2"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func request(app *fiber.App, method, path string, body []byte) []byte {
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := app.Test(req, -1)
+	check(err)
+	defer resp.Body.Close()
+	payload, err := io.ReadAll(resp.Body)
+	check(err)
+	if resp.StatusCode != 200 {
+		panic(fmt.Sprintf("%s %s: %d %s", method, path, resp.StatusCode, payload))
+	}
+	return payload
+}
+
+func main() {
+	if len(os.Args) != 3 {
+		panic("usage: roundtrip <payload directory> <output directory>")
+	}
+	db := postgres.GetDB()
+	check(migrate.Up(db))
+	api := fiber.New()
+	api.Post("/host/with-source", handlers.AddHostWithSource)
+	api.Get("/host/:id/sources", handlers.GetHostWithSources)
+	for _, name := range []string{"mysql-0", "mysql-1", "tls10", "tls11", "smb", "redis", "sql", "nginx", "tds-unencrypted", "tds-login-packet-only", "esxi"} {
+		payload, err := os.ReadFile(os.Args[1] + "/" + name + ".json")
+		check(err)
+		request(api, "POST", "/host/with-source", payload)
+	}
+	rows, err := db.Raw(`SELECT v.v_id, hv.port, hv.endpoint_port, hv.endpoint_protocol,
+        hv.finding #> '{metadata,finding_metadata}'
+        FROM host_vulnerabilities hv JOIN vulnerabilities v ON v.id = hv.vulnerability_id
+        WHERE hv.source = 'scribe' ORDER BY v.v_id, hv.endpoint_port`).Rows()
+	check(err)
+	defer rows.Close()
+	type row struct {
+		VID              string
+		Port             int
+		EndpointPort     int
+		EndpointProtocol string
+		Fields           json.RawMessage
+	}
+	var stored []row
+	for rows.Next() {
+		var r row
+		check(rows.Scan(&r.VID, &r.Port, &r.EndpointPort, &r.EndpointProtocol, &r.Fields))
+		stored = append(stored, r)
+	}
+	check(rows.Err())
+	data, err := json.MarshalIndent(stored, "", "  ")
+	check(err)
+	check(os.WriteFile(os.Args[2]+"/jsonb.json", data, 0600))
+	payload := request(api, "GET", "/host/127.0.0.1/sources", nil)
+	check(os.WriteFile(os.Args[2]+"/source-get.json", payload, 0600))
+}

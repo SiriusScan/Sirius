@@ -14,7 +14,7 @@
     "test:terminal-logging": "tsx --test src/utils/api-logger.test.ts",
     "test:user-profile": "tsx --test src/server/api/routers/user.test.ts",
     "test:scanner-cancellation": "tsx --test src/server/api/routers/scanner-cancellation.test.ts",
-    "test:scribe-modules": "tsx --test src/utils/nseScriptIds.test.ts src/utils/scribeModules.test.ts src/utils/vulnerabilityIds.test.ts src/utils/riskScoreCalculator.test.ts src/utils/scanDataMapping.test.ts src/server/api/shared/pathSegment.test.ts src/server/api/routers/storeKeyAccess.test.ts src/server/api/routers/scanner-modules.test.ts src/components/host/hostFindings.test.ts src/components/shared/SourceBadge.test.ts",
+    "test:scribe-modules": "tsx --test src/utils/nseScriptIds.test.ts src/utils/scribeModules.test.ts src/utils/scribePolicyArgs.test.ts src/components/scanner/templates/ScribePolicySettings.test.tsx src/utils/vulnerabilityIds.test.ts src/utils/riskScoreCalculator.test.ts src/utils/scanDataMapping.test.ts src/server/api/shared/pathSegment.test.ts src/server/api/routers/storeKeyAccess.test.ts src/server/api/routers/scanner-modules.test.ts src/components/host/hostFindings.test.ts src/components/shared/SourceBadge.test.ts",
     "test:extensions": "npm run test:capabilities && npm run test:ui-extensions && npm run test:server-extensions",
     "start": "npx next start"
   },

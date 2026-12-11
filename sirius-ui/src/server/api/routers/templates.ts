@@ -8,6 +8,10 @@ import {
   requireApiOkWithDetail,
 } from "~/server/api/shared/apiErrors";
 import { encodePathSegment } from "~/server/api/shared/pathSegment";
+import {
+  scribePolicyArgsSchema,
+  type ScribePolicyArgs,
+} from "~/utils/scribePolicyArgs";
 
 // Agent scan config interface - duplicates AgentScanConfig from scanTypes.ts
 // Kept for Zod schema compatibility, but uses canonical type for actual data
@@ -20,6 +24,8 @@ export interface Template {
   description: string;
   type: "system" | "custom";
   enabled_scripts: string[];
+  /** Per-module Scribe settings keyed by bare module id. Omitted when none. */
+  scribe_policy_args?: ScribePolicyArgs;
   scan_options: {
     scan_types: string[];
     port_range: string;
@@ -59,6 +65,8 @@ const templateSchema = z.object({
   description: z.string(),
   type: z.enum(["system", "custom"]),
   enabled_scripts: z.array(z.string()),
+  // Omit to leave stored settings to the API; {} clears them.
+  scribe_policy_args: scribePolicyArgsSchema.optional(),
   scan_options: templateOptionsSchema,
   created_at: z.string().optional(),
   updated_at: z.string().optional(),

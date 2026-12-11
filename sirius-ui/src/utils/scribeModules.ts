@@ -8,6 +8,10 @@
  */
 import { isValidScribeModuleId } from "./nseScriptIds";
 import { isCveId } from "./vulnerabilityIds";
+import {
+  parsePolicyArgDeclarations,
+  type PolicyArgDeclaration,
+} from "./scribePolicyArgs";
 
 export const SCRIBE_MANIFEST_KEY = "scribe:manifest";
 export const SCRIBE_MODULE_KEY_PREFIX = "scribe:module:";
@@ -36,6 +40,8 @@ export interface ScribeModule {
   capabilities: string[];
   enabledByDefault: boolean;
   references: string[];
+  /** Operator settings the module accepts on a scan profile (manifest `policy_args`). */
+  policyArgs: PolicyArgDeclaration[];
 }
 
 export interface ScribeModuleCatalog {
@@ -120,6 +126,7 @@ export function parseScribeModuleEntry(
     capabilities: readStringList(entry.capabilities),
     enabledByDefault: entry.enabled_by_default === true,
     references: readStringList(entry.references),
+    policyArgs: parsePolicyArgDeclarations(entry.policy_args),
   };
 }
 

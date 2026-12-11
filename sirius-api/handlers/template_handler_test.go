@@ -411,3 +411,37 @@ func TestTemplateScribePolicyArgsRoundTrip(t *testing.T) {
 		t.Fatalf("legacy update kept settings for a deselected module: %v", removed.ScribePolicyArgs)
 	}
 }
+
+// The profile editor always sends scribe_policy_args. Falsy scalars keep their
+// JSON type, and settings for a deselected module are left out of the payload.
+func TestTemplateEditorPolicyArgsPayload(t *testing.T) {
+	state := &templateStoreFixture{values: map[string]string{}}
+	app := newTemplateTestApp(state)
+	const created = `{"id":"tls-mail","name":"TLS and mail","type":"custom","enabled_scripts":["sirius:defaults","scribe:tls-negotiation"],"scan_options":{"scan_types":["vulnerability"]},"scribe_policy_args":{"tls-negotiation":{"endpoint_port":443,"sni":"mail.example.test","policy_id":"0"},"mail-capabilities":{"require_starttls":false}}}`
+	requestTemplate(t, app, http.MethodPost, "/templates/", created, http.StatusCreated, nil)
+	var got Template
+	requestTemplate(t, app, http.MethodGet, "/templates/tls-mail", "", http.StatusOK, &got)
+	if string(got.ScribePolicyArgs["mail-capabilities"]["require_starttls"]) != "false" ||
+		string(got.ScribePolicyArgs["tls-negotiation"]["endpoint_port"]) != "443" ||
+		string(got.ScribePolicyArgs["tls-negotiation"]["policy_id"]) != `"0"` {
+		t.Fatalf("editor settings lost their JSON types: %v", got.ScribePolicyArgs)
+	}
+
+	// Deselecting TLS: the editor sends only the settings still covered.
+	const deselected = `{"id":"tls-mail","name":"TLS and mail","type":"custom","enabled_scripts":["sirius:defaults"],"scan_options":{"scan_types":["vulnerability"]},"scribe_policy_args":{"mail-capabilities":{"require_starttls":false}}}`
+	var updated Template
+	requestTemplate(t, app, http.MethodPut, "/templates/tls-mail", deselected, http.StatusOK, &updated)
+	if _, kept := updated.ScribePolicyArgs["tls-negotiation"]; kept || string(updated.ScribePolicyArgs["mail-capabilities"]["require_starttls"]) != "false" {
+		t.Fatalf("deselection kept the wrong settings: %v", updated.ScribePolicyArgs)
+	}
+
+	// Clearing every setting sends an explicit empty object.
+	cleared := strings.Replace(deselected, `{"mail-capabilities":{"require_starttls":false}}`, `{}`, 1)
+	requestTemplate(t, app, http.MethodPut, "/templates/tls-mail", cleared, http.StatusOK, nil)
+	var reread Template
+	requestTemplate(t, app, http.MethodGet, "/templates/tls-mail", "", http.StatusOK, &reread)
+	if len(reread.ScribePolicyArgs) != 0 {
+		t.Fatalf("explicit clear kept settings: %v", reread.ScribePolicyArgs)
+	}
+	requestTemplate(t, app, http.MethodPost, "/templates/", strings.Replace(cleared, "tls-mail", "empty-args", 1), http.StatusCreated, nil)
+}

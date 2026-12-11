@@ -15,7 +15,12 @@ type Fields = Record<string, unknown>;
 type CapturedRecord = {
   vid: string;
   title: string;
-  metadata: { port: number; protocol: string; finding_metadata: Fields };
+  metadata: {
+    port: number;
+    protocol: string;
+    finding_metadata: Fields;
+    data?: { assessment?: { observations?: Fields } };
+  };
 };
 type CapturedPayload = {
   host: { ip: string; vulnerabilities: CapturedRecord[] };
@@ -203,6 +208,15 @@ void test("round-trips loopback evidence through Community source storage and Ho
   const paired = signing.find((r) => r.metadata.finding_metadata.dialect === "2.1");
   assert.ok(paired);
   assert.deepEqual(encryption.map((r) => r.metadata.finding_metadata.signing_required).sort(), [false, true]);
+  const encryptionAlone = encryption.find((r) => r.metadata.finding_metadata.signing_required === true);
+  const summary = encryptionAlone?.metadata.data?.assessment?.observations;
+  assert.ok(summary);
+  assert.equal(summary.signing_policy_id, "corp-smb-signing-v1");
+  assert.equal(summary.signing_policy_match, false);
+  assert.equal(summary.encryption_policy_id, "corp-smb-encryption-v1");
+  assert.equal(summary.encryption_policy_match, true);
+  assert.equal(summary.policy_id, undefined);
+  assert.equal(summary.policy_match, undefined);
   assert.ok(encryption.some((r) => r.metadata.port === paired.metadata.port &&
     r.metadata.finding_metadata.signing_required === false));
   const ambiguous = signing.find((r) => r.metadata.finding_metadata.dialect === "3.1.1" &&

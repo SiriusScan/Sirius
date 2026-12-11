@@ -8,11 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Runtime module update channel in `sirius-engine` for NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) via startup sync, periodic intervals, and on-demand RabbitMQ `scan_control` `{"action":"sync_modules"}` triggers.
+- Embedded Scribe detection module runtime (`github.com/SiriusScan/scribe`) linked into `app-scanner` for sandboxed, capability-gated Lua modules (`scribe/manifest.json`), storing findings under source `scribe` and recording `"unknown"` verdicts flagged as review candidates (by the module's `data.patch_review_candidate=true` or the manifest entry's `review` rule) as informational `"patch review candidate"` entries.
+- Compose, Swarm, and `.env.production.example` passthrough for `NSE_REPO_URL`, `NSE_REPO_REF`, `NSE_SYNC_INTERVAL`, `NSE_AUTO_UPDATE`, `NSE_BASE_PATH`, `AGENT_TEMPLATE_SYNC_INTERVAL`, and `AGENT_TEMPLATE_AUTO_SYNC` with air-gapped opt-out support.
+- Architecture and operator runbook documentation for the module channel (`documentation/dev/architecture/README.module-channel.md`) and release pin-bump checklist (`documentation/dev/operations/README.module-channel-release.md`).
 - Installer-first startup workflow under `installer/` with interactive and non-interactive configuration generation.
 - Optional deployment hardening overlays: `docker-compose.secrets.yaml` and `docker-stack.swarm.yaml`.
 - Architecture decision record documenting stateless root key auth model.
 
 ### Changed
+- `SIRIUS_NSE_COMMIT_SHA` in `sirius-engine/Dockerfile` now acts as the image-baked fallback/offline baseline rather than the only runtime source of scanner modules when `NSE_AUTO_UPDATE=true`.
 - Installer startup now uses `docker-compose.installer.yaml` as the canonical entrypoint.
 - Root compose and overlays now require security-critical startup variables (`SIRIUS_API_KEY`, `POSTGRES_PASSWORD`, `NEXTAUTH_SECRET`, `INITIAL_ADMIN_PASSWORD`).
 - UI startup scripts enforce required auth/seed variables before migrations and seeding.
@@ -20,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation updated for installer-first setup and stateless root-key lifecycle operations.
 
 ### Fixed
+- Newly published modules listed in `defaults.json` (NSE) or flagged `enabled_by_default` (`scribe/manifest.json`) now automatically run in built-in scan profiles (including `high-risk`).
+- Unknown script names in scan profiles no longer fail scans.
+- Negated NSE verdicts are no longer stored as confirmed vulnerability findings.
 - UI production image build compatibility with stricter secret validation during build stage.
 - Integration test expectation for protected API error handling under API-key middleware.
 

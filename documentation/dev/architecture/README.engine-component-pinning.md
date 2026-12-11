@@ -2,10 +2,13 @@
 title: "Engine Component Pinning"
 description: "How sirius-engine pins each minor-project at build time, where pins live, who is allowed to change them, and how to bump a component without breaking CI."
 template: "TEMPLATE.documentation-standard"
+version: "1.1.0"
+last_updated: "2026-12-10"
 llm_context: "high"
 categories: ["architecture", "deployment", "operations"]
 tags: ["docker", "submodules", "pinning", "release-engineering", "ci-cd"]
 related_docs:
+  - "README.module-channel.md"
   - "README.docker-architecture.md"
   - "README.cicd.md"
   - "../../dev-notes/SHA-AUDIT-2026-04.md"
@@ -38,9 +41,9 @@ mechanically (see `.github/workflows/check-pin-consistency.yml`).
 | ARG | Repository | Used by | Notes |
 | --- | --- | --- | --- |
 | `GO_API_COMMIT_SHA` | `SiriusScan/go-api` | Packaged migrator and sibling SDK source used by app-terminal | Full SHA of the SDK tag locked in the API Go module files. The scanner and agent select SDK versions through their own locks. |
-| `APP_SCANNER_COMMIT_SHA` | `SiriusScan/app-scanner` | Scanner binary (`/scanner`) | Full SHA. CGO build, depends on `libpcap` and `pingpp`. |
+| `APP_SCANNER_COMMIT_SHA` | `SiriusScan/app-scanner` | Scanner binary (`/scanner`) | Full SHA. CGO build; depends on `libpcap`, `pingpp`, and the embedded Scribe Go library (`github.com/SiriusScan/scribe`, locked in `app-scanner/go.mod`, no separate Dockerfile pin). |
 | `APP_TERMINAL_COMMIT_SHA` | `SiriusScan/app-terminal` | Terminal binary (`/terminal`) | Full SHA. |
-| `SIRIUS_NSE_COMMIT_SHA` | `SiriusScan/sirius-scripts` | NSE script repo bundled with the scanner | Full SHA. |
+| `SIRIUS_NSE_COMMIT_SHA` | `SiriusScan/sirius-scripts` | Baked fallback / offline baseline for NSE scripts and Scribe modules (`/sirius-scripts`) | Full SHA. Not the sole runtime source when `NSE_AUTO_UPDATE=true`; see `README.module-channel.md`. |
 | `APP_AGENT_COMMIT_SHA` | `SiriusScan/app-agent` | Agent server (`/app-agent-src/server`) | Full SHA. |
 | `APP_SYSTEM_MONITOR_COMMIT_SHA` | `SiriusScan/app-system-monitor` | `system-monitor` sidecar binary | Full SHA. Built in `utility-go-binaries` stage. |
 | `APP_ADMINISTRATOR_COMMIT_SHA` | `SiriusScan/app-administrator` | `administrator` binary | Full SHA. Built in `utility-go-binaries` stage. |
@@ -196,6 +199,8 @@ dev-mode workflow.
 
 ## See also
 
+- `documentation/dev/architecture/README.module-channel.md` — runtime module update channel (NSE scripts, Scribe modules, agent templates) where `SIRIUS_NSE_COMMIT_SHA` serves as the baked fallback/offline baseline.
+- `documentation/dev/operations/README.module-channel-release.md` — release checklist and verified pin surfaces for shipping module-channel and Scribe updates.
 - `documentation/dev-notes/SHA-AUDIT-2026-04.md` — full audit and
   per-component decision rationale captured at the time of the
   overhaul.

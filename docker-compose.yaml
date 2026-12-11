@@ -258,6 +258,14 @@ services:
       - ENABLE_SCRIPTING=${ENABLE_SCRIPTING:-true}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - SIRIUS_API_KEY_FILE=${SIRIUS_API_KEY_FILE:-/run/secrets/sirius_api_key}
+      # Runtime module channel (scanner NSE + Scribe repo and agent templates)
+      - NSE_REPO_URL=${NSE_REPO_URL:-https://github.com/SiriusScan/sirius-scripts.git}
+      - NSE_REPO_REF=${NSE_REPO_REF:-main}
+      - NSE_SYNC_INTERVAL=${NSE_SYNC_INTERVAL:-1h}
+      - NSE_AUTO_UPDATE=${NSE_AUTO_UPDATE:-true}
+      - NSE_BASE_PATH=${NSE_BASE_PATH:-/sirius-scripts}
+      - AGENT_TEMPLATE_SYNC_INTERVAL=${AGENT_TEMPLATE_SYNC_INTERVAL:-1h}
+      - AGENT_TEMPLATE_AUTO_SYNC=${AGENT_TEMPLATE_AUTO_SYNC:-true}
     secrets:
       - sirius_api_key
       - grpc_server_cert

@@ -64,6 +64,7 @@ This document provides a complete index of all documentation files in the Sirius
 - [ARCHITECTURE.nse-repository-management.md](dev/architecture/ARCHITECTURE.nse-repository-management.md) - NSE repository management architecture
 - [README.docker-architecture.md](dev/architecture/README.docker-architecture.md) - Comprehensive Docker setup and container architecture
 - [README.engine-component-pinning.md](dev/architecture/README.engine-component-pinning.md) - Authoritative model for pinning engine submodules and CI build-arg overrides
+- [README.module-channel.md](dev/architecture/README.module-channel.md) - Runtime module update channel (NSE, Scribe, agent templates) architecture and operator runbook
 
 ## Application Documentation
 
@@ -87,6 +88,7 @@ This document provides a complete index of all documentation files in the Sirius
 - [README.git-operations.md](dev/operations/README.git-operations.md) - Git workflows and version control
 - [README.api-key-operations.md](dev/operations/README.api-key-operations.md) - API key lifecycle and incident recovery runbook
 - [README.release-closeout-v1.0.0.md](dev/operations/README.release-closeout-v1.0.0.md) - Final push, merge, and release acceptance evidence for Sirius v1.0.0
+- [README.module-channel-release.md](dev/operations/README.module-channel-release.md) - Release checklist, verified pin surfaces, and Scribe evidence steps for the runtime module channel
 - [README.maintainer-ops-issue-review.md](dev/operations/README.maintainer-ops-issue-review.md) - Label taxonomy, triage lifecycle, and ChatOps issue/PR review controls
 
 ### Project Management

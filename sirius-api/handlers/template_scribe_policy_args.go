@@ -17,13 +17,11 @@ func validateTemplateScribePolicyArgs(template *Template) error {
 	if len(template.ScribePolicyArgs) > 32 {
 		return fmt.Errorf("scribe_policy_args supports at most 32 modules")
 	}
-	defaults := slices.Contains(template.EnabledScripts, allScriptsMarker) ||
-		slices.Contains(template.EnabledScripts, defaultModulesMarker)
 	for id, args := range template.ScribePolicyArgs {
 		if !scribeModuleIDPattern.MatchString(id) {
 			return fmt.Errorf("scribe_policy_args requires bare Scribe module IDs")
 		}
-		if !defaults && !slices.Contains(template.EnabledScripts, scribeScriptPrefix+id) {
+		if !templateSelectsScribePolicyModule(template, id) {
 			return fmt.Errorf("scribe_policy_args requires an explicit module or defaults selection")
 		}
 		if len(args) == 0 || len(args) > 16 {
@@ -36,6 +34,14 @@ func validateTemplateScribePolicyArgs(template *Template) error {
 		}
 	}
 	return nil
+}
+
+// The API only has the selection expression. The scanner determines which
+// entries a default selection actually admits from the installed catalog.
+func templateSelectsScribePolicyModule(template *Template, id string) bool {
+	return slices.Contains(template.EnabledScripts, allScriptsMarker) ||
+		slices.Contains(template.EnabledScripts, defaultModulesMarker) ||
+		slices.Contains(template.EnabledScripts, scribeScriptPrefix+id)
 }
 
 func validProfilePolicyScalar(raw json.RawMessage) bool {

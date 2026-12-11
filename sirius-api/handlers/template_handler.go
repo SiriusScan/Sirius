@@ -380,6 +380,17 @@ func updateTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error
 		})
 	}
 
+	// Editors that predate the policy field omit it. Keep settings for
+	// still-selected modules. An explicit empty object clears the settings.
+	if template.ScribePolicyArgs == nil && len(existing.ScribePolicyArgs) > 0 {
+		template.ScribePolicyArgs = make(map[string]map[string]json.RawMessage)
+		for id, args := range existing.ScribePolicyArgs {
+			if templateSelectsScribePolicyModule(&template, id) {
+				template.ScribePolicyArgs[id] = args
+			}
+		}
+	}
+
 	// Preserve creation time, update modification time
 	template.CreatedAt = existing.CreatedAt
 	template.UpdatedAt = time.Now()

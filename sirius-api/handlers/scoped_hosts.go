@@ -3,9 +3,7 @@ package handlers
 import (
 	"errors"
 
-	"github.com/SiriusScan/go-api/sirius"
 	"github.com/SiriusScan/go-api/sirius/host"
-	"github.com/SiriusScan/go-api/sirius/postgres/models"
 	"github.com/SiriusScan/go-api/sirius/scope"
 	"github.com/gofiber/fiber/v2"
 )
@@ -14,14 +12,6 @@ import (
 // scope from trusted server-side information. A client-supplied scope alone
 // is never sufficient. The handler is not mounted by Community by default.
 type ScopeResolver func(*fiber.Ctx) (scope.ResourceScope, error)
-
-type scopedHostReport struct {
-	Host              sirius.Host            `json:"host"`
-	Source            models.ScanSource      `json:"source"`
-	SoftwareInventory map[string]interface{} `json:"software_inventory,omitempty"`
-	SystemFingerprint map[string]interface{} `json:"system_fingerprint,omitempty"`
-	AgentMetadata     map[string]interface{} `json:"agent_metadata,omitempty"`
-}
 
 // ScopedHostIngest provides a reusable ingestion handler for an extension that
 // installs an authenticated resolver. An absent or failing resolver denies the
@@ -39,7 +29,7 @@ func scopedHostIngest(resolve ScopeResolver, save func(scope.ResourceScope, host
 		if err != nil {
 			return c.SendStatus(fiber.StatusForbidden)
 		}
-		var request scopedHostReport
+		var request EnhancedHostRequest
 		if err := c.BodyParser(&request); err != nil || !isValidSingleHostIP(request.Host.IP) {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid host report"})
 		}

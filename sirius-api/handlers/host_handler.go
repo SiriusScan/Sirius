@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -697,33 +698,41 @@ type EnhancedHostRequest struct {
 	AgentMetadata     map[string]interface{} `json:"agent_metadata,omitempty"`
 }
 
+// The source-report DTOs carry open-ended JSON metadata. Keep numbers exact
+// until PostgreSQL writes the finding snapshot, including integers above 2^53.
+func (r *AddHostWithSourceRequest) UnmarshalJSON(data []byte) error {
+	type wire AddHostWithSourceRequest
+	return decodeReportNumbers(data, (*wire)(r))
+}
+
+func (r *EnhancedHostRequest) UnmarshalJSON(data []byte) error {
+	type wire EnhancedHostRequest
+	return decodeReportNumbers(data, (*wire)(r))
+}
+
+func decodeReportNumbers(data []byte, report any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	return d.Decode(report)
+}
+
 // AddHostWithSource handles the POST /host/with-source route
 func AddHostWithSource(c *fiber.Ctx) error {
-	// Try to parse as enhanced request first, fall back to basic request
-	var enhancedRequest EnhancedHostRequest
-	var request AddHostWithSourceRequest
-	var hasEnhancedData bool
-
-	// Attempt to parse as enhanced request
-	if err := c.BodyParser(&enhancedRequest); err == nil &&
-		(len(enhancedRequest.SoftwareInventory) > 0 ||
-			len(enhancedRequest.SystemFingerprint) > 0 ||
-			len(enhancedRequest.AgentMetadata) > 0) {
-		// Successfully parsed enhanced data
-		hasEnhancedData = true
-		request.Host = enhancedRequest.Host
-		request.Source = enhancedRequest.Source
-		slog.Info("Received enhanced host data with JSONB fields", "ip", request.Host.IP)
-	} else {
-		// Fall back to basic request parsing
-		if err := c.BodyParser(&request); err != nil {
+	var request EnhancedHostRequest
+	if err := c.BodyParser(&request); err != nil {
+		// Older clients can send optional inventory in an unsupported shape.
+		// Preserve their basic host/source report when those two fields decode.
+		var basic AddHostWithSourceRequest
+		if err := c.BodyParser(&basic); err != nil {
 			slog.Error("Error parsing request body", "error", err)
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"error": "Error parsing request body: " + err.Error(),
 			})
 		}
-		slog.Debug("Received basic host data", "ip", request.Host.IP)
+		request = EnhancedHostRequest{Host: basic.Host, Source: basic.Source}
 	}
+	hasEnhancedData := len(request.SoftwareInventory) > 0 ||
+		len(request.SystemFingerprint) > 0 || len(request.AgentMetadata) > 0
 
 	slog.Info("Adding host with source", "ip", request.Host.IP, "source", request.Source.Name)
 	if !isValidSingleHostIP(request.Host.IP) {
@@ -742,9 +751,9 @@ func AddHostWithSource(c *fiber.Ctx) error {
 	// Use enhanced source-aware function if we have enhanced data
 	if hasEnhancedData {
 		err := host.AddHostWithSourceAndJSONB(request.Host, request.Source,
-			enhancedRequest.SoftwareInventory,
-			enhancedRequest.SystemFingerprint,
-			enhancedRequest.AgentMetadata)
+			request.SoftwareInventory,
+			request.SystemFingerprint,
+			request.AgentMetadata)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"error": "Error adding host with enhanced data: " + err.Error(),
@@ -756,9 +765,9 @@ func AddHostWithSource(c *fiber.Ctx) error {
 			"source":                 request.Source.Name,
 			"host_ip":                request.Host.IP,
 			"enhanced_data_included": true,
-			"software_inventory":     len(enhancedRequest.SoftwareInventory) > 0,
-			"system_fingerprint":     len(enhancedRequest.SystemFingerprint) > 0,
-			"agent_metadata":         len(enhancedRequest.AgentMetadata) > 0,
+			"software_inventory":     len(request.SoftwareInventory) > 0,
+			"system_fingerprint":     len(request.SystemFingerprint) > 0,
+			"agent_metadata":         len(request.AgentMetadata) > 0,
 		})
 	} else {
 		// Use standard source-aware function

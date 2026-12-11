@@ -1,0 +1,117 @@
+{
+  "cookie": {
+    "scanner_commit": "4bbe8a503bf1eb51ad195e67b3beb9f1100786a5",
+    "scanner_ref": "pull/35/head",
+    "template_id": "custom-e2e-cookie-mail",
+    "include_defaults": true,
+    "selected": ["http-cookie-policy"],
+    "modules": {
+      "http-cookie-policy": {
+        "enabled_by_default": false,
+        "policy_args": {
+          "policy_id": { "type": "identifier" },
+          "vantage_class": { "type": "enum", "values": ["internal", "external", "loopback"] },
+          "session_cookie_name": { "type": "cookie-name" },
+          "require_httponly": { "type": "boolean" }
+        }
+      },
+      "mail-capabilities": {
+        "enabled_by_default": true,
+        "policy_args": {
+          "require_starttls": { "type": "boolean" },
+          "policy_id": { "type": "identifier" },
+          "vantage_class": {
+            "type": "enum",
+            "values": ["external", "internal", "dmz", "partner", "loopback"]
+          },
+          "service_role": {
+            "type": "enum",
+            "values": ["submission", "relay", "mx", "imap", "pop3", "unknown"]
+          }
+        }
+      }
+    },
+    "initial": {
+      "http-cookie-policy": { "session_cookie_name": "SID", "require_httponly": true },
+      "mail-capabilities": { "require_starttls": false, "service_role": "mx" }
+    },
+    "edits": [
+      ["http-cookie-policy", "session_cookie_name", "__Host-SID"],
+      ["http-cookie-policy", "require_httponly", "false"],
+      ["http-cookie-policy", "vantage_class", "internal"],
+      ["mail-capabilities", "service_role", "submission"]
+    ],
+    "final": {
+      "http-cookie-policy": {
+        "session_cookie_name": "__Host-SID",
+        "require_httponly": false,
+        "vantage_class": "internal"
+      },
+      "mail-capabilities": { "require_starttls": false, "service_role": "submission" }
+    }
+  },
+  "dns": {
+    "scanner_commit": "0add946e192e3b8950943fbfa55fb0b955f7e050",
+    "scanner_ref": "pull/49/head",
+    "template_id": "custom-e2e-dns-tls",
+    "include_defaults": false,
+    "selected": ["dns-policy", "tls-negotiation"],
+    "modules": {
+      "dns-policy": {
+        "enabled_by_default": false,
+        "policy_args": {
+          "zone_name": { "type": "dns-name" },
+          "rrset_name": { "type": "dns-name" },
+          "rrtype": {
+            "type": "enum",
+            "values": ["SOA", "NS", "A", "AAAA", "MX", "TXT", "DNSKEY", "CAA"]
+          },
+          "trust_anchor_ds": { "type": "dnssec-ds" },
+          "trust_anchor_ds_alt": { "type": "dnssec-ds" }
+        }
+      },
+      "tls-negotiation": {
+        "enabled_by_default": false,
+        "policy_args": {
+          "policy_id": { "type": "identifier" },
+          "vantage_class": {
+            "type": "enum",
+            "values": ["external", "internal", "scanner", "loopback"]
+          },
+          "min_tls_version": { "type": "enum", "values": ["tls1.1", "tls1.2", "tls1.3"] },
+          "endpoint_ip": { "type": "host" },
+          "endpoint_port": { "type": "integer", "min": 1, "max": 65535 },
+          "sni": { "type": "host" }
+        }
+      }
+    },
+    "initial": {
+      "dns-policy": { "zone_name": "example.test", "rrtype": "SOA" },
+      "tls-negotiation": { "endpoint_port": 8443, "min_tls_version": "tls1.3" }
+    },
+    "edits": [
+      ["dns-policy", "zone_name", "Example.TEST"],
+      ["dns-policy", "rrtype", "DNSKEY"],
+      [
+        "dns-policy",
+        "trust_anchor_ds",
+        "20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
+      ],
+      ["tls-negotiation", "endpoint_port", "443"],
+      ["tls-negotiation", "min_tls_version", "tls1.2"],
+      ["tls-negotiation", "sni", "mail.example.test"]
+    ],
+    "final": {
+      "dns-policy": {
+        "zone_name": "Example.TEST",
+        "rrtype": "DNSKEY",
+        "trust_anchor_ds": "20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
+      },
+      "tls-negotiation": {
+        "endpoint_port": 443,
+        "min_tls_version": "tls1.2",
+        "sni": "mail.example.test"
+      }
+    }
+  }
+}

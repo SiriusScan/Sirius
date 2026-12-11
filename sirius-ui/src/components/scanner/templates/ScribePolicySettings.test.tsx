@@ -26,7 +26,10 @@ const { modules } = parseScribeManifest(
       "http-cookie-policy": {
         id: "http-cookie-policy",
         title: "Cookie policy",
-        policy_args: { session_cookie_name: { type: "cookie-name" } },
+        policy_args: {
+          session_cookie_name: { type: "cookie-name" },
+          cookie_pattern: { type: "regex" },
+        },
       },
       "http-title": { id: "http-title", title: "HTTP title" },
     },
@@ -90,13 +93,14 @@ void test("keeps unsupported, undeclared and deselected settings visible", () =>
   const html = render({
     enabledScripts: ["scribe:http-cookie-policy", "scribe:retired-module"],
     args: {
-      "http-cookie-policy": { session_cookie_name: "SID", legacy: true },
+      "http-cookie-policy": { session_cookie_name: "__Host-SID", cookie_pattern: "^SID", legacy: true },
       "tls-negotiation": { endpoint_port: 443 },
       "retired-module": { threshold: 3 },
     },
   });
-  assert.match(html, /session_cookie_name<\/code><span[^>]*>&quot;SID&quot;/);
-  assert.match(html, /Declared as &quot;cookie-name&quot;/);
+  assert.match(html, /id="scribe-policy-http-cookie-policy-session_cookie_name"[^>]*placeholder="Cookie name"[^>]*value="__Host-SID"/);
+  assert.match(html, /cookie_pattern<\/code><span[^>]*>&quot;\^SID&quot;/);
+  assert.match(html, /Declared as &quot;regex&quot;/);
   assert.match(html, /legacy<\/code><span[^>]*>true/);
   assert.match(html, /Not declared by the installed module/);
   assert.match(html, /no longer selected, so these settings will not be\s+saved/);

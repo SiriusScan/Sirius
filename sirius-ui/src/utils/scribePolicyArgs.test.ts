@@ -16,8 +16,9 @@ import {
   type PolicyArgDeclaration,
 } from "./scribePolicyArgs";
 
-// Declarations as registered by the tls-negotiation and mail-capabilities
-// modules (sirius-scripts #33 and #23), plus one type the scanner does not admit.
+// Declarations as registered by the tls-negotiation, mail-capabilities,
+// http-cookie-policy and dns-policy modules (sirius-scripts #33, #23, #15 and
+// #36), plus one type no scanner admits.
 const manifest = JSON.stringify({
   name: "fixture",
   synced_at: "2026-12-10T00:00:00Z",
@@ -56,6 +57,18 @@ const manifest = JSON.stringify({
       policy_args: {
         session_cookie_name: { type: "cookie-name" },
         require_httponly: { type: "boolean" },
+        cookie_pattern: { type: "regex" },
+      },
+    },
+    "dns-policy": {
+      id: "dns-policy",
+      path: "scribe/dns-policy.lua",
+      sha256: "e".repeat(64),
+      title: "DNS policy",
+      policy_args: {
+        zone_name: { type: "dns-name" },
+        rrtype: { type: "enum", values: ["SOA", "NS", "A", "AAAA", "MX", "TXT", "DNSKEY", "CAA"] },
+        trust_anchor_ds: { type: "dnssec-ds" },
       },
     },
     "http-title": { id: "http-title", path: "scribe/http-title.lua", sha256: "d".repeat(64) },
@@ -89,8 +102,16 @@ void test("manifest declarations become typed editor fields", () => {
   });
   assert.deepEqual(decl("http-cookie-policy", "session_cookie_name"), {
     name: "session_cookie_name",
+    type: "cookie-name",
+  });
+  assert.deepEqual(
+    byId.get("dns-policy")!.policyArgs.map((d) => d.type),
+    ["dns-name", "enum", "dnssec-ds"]
+  );
+  assert.deepEqual(decl("http-cookie-policy", "cookie_pattern"), {
+    name: "cookie_pattern",
     type: "unsupported",
-    declaredType: "cookie-name",
+    declaredType: "regex",
   });
   assert.deepEqual(byId.get("http-title")!.policyArgs, []);
 });
@@ -150,6 +171,60 @@ void test("values are checked as the scanner decodes them", () => {
   assert.equal(policyArgValueError(path, "/internal/status"), null);
   for (const bad of ["internal", "//host/x", "/a?b", "/a#b", "/a b", "/a\\b", "/%zz"]) {
     assert.notEqual(policyArgValueError(path, bad), null, bad);
+  }
+});
+
+void test("cookie, DNS name and DS values follow the scanner's rules", () => {
+  const cookie = decl("http-cookie-policy", "session_cookie_name");
+  for (const ok of ["SID", "__Host-session", "a!#$%&'*+.^_`|~-z"]) {
+    assert.equal(policyArgValueError(cookie, ok), null, ok);
+  }
+  for (const bad of ["", "SID=1", "a b", "a;b", 'a"b', "a,b", "sé", "a\tb"]) {
+    assert.notEqual(policyArgValueError(cookie, bad), null, bad);
+  }
+
+  const zone = decl("dns-policy", "zone_name");
+  for (const ok of ["Example.TEST", "_dmarc.example.test", "a-b.c1", "localhost", "x.123a"]) {
+    assert.equal(policyArgValueError(zone, ok), null, ok);
+  }
+  for (const bad of [
+    "example.test.",
+    ".example.test",
+    "a..b",
+    "-a.test",
+    "a-.test",
+    "a b.test",
+    "example.123",
+    "192.0.2.1",
+    "2001:db8::1",
+    `${"a".repeat(64)}.test`,
+    `${"a.".repeat(127)}ab`,
+  ]) {
+    assert.notEqual(policyArgValueError(zone, bad), null, bad);
+  }
+
+  const ds = decl("dns-policy", "trust_anchor_ds");
+  const sha256 = "E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D";
+  for (const ok of [
+    `20326 8 2 ${sha256}`,
+    `0 13 2 ${sha256.toLowerCase()}`,
+    `65535 254 4 ${"ab".repeat(48)}`,
+  ]) {
+    assert.equal(policyArgValueError(ds, ok), null, ok);
+  }
+  for (const bad of [
+    `020326 8 2 ${sha256}`,
+    `65536 8 2 ${sha256}`,
+    `20326 0 2 ${sha256}`,
+    `20326 255 2 ${sha256}`,
+    `20326 8 1 ${"a".repeat(40)}`,
+    `20326 8 4 ${sha256}`,
+    `20326 8 2 ${sha256.slice(1)}g`,
+    `20326  8 2 ${sha256}`,
+    ` 20326 8 2 ${sha256}`,
+    `20326 8 2`,
+  ]) {
+    assert.notEqual(policyArgValueError(ds, bad), null, bad);
   }
 });
 
@@ -226,7 +301,7 @@ void test("module selection decides which settings are saved", () => {
 void test("settings the editor cannot interpret are kept and reported", () => {
   const refs = ["scribe:http-cookie-policy", "scribe:retired-module", "scribe:mail-capabilities"];
   const saved = {
-    "http-cookie-policy": { session_cookie_name: "SID", require_httponly: false },
+    "http-cookie-policy": { cookie_pattern: "^SID", require_httponly: false },
     "retired-module": { threshold: 3 },
     "mail-capabilities": { legacy_flag: true, require_starttls: true },
   };
@@ -237,7 +312,7 @@ void test("settings the editor cannot interpret are kept and reported", () => {
   assert.deepEqual(review.errors, []);
   assert.deepEqual(
     review.warnings.map((w) => `${w.moduleId}.${w.name ?? ""}`),
-    ["http-cookie-policy.session_cookie_name", "retired-module.", "mail-capabilities.legacy_flag"]
+    ["http-cookie-policy.cookie_pattern", "retired-module.", "mail-capabilities.legacy_flag"]
   );
 });
 

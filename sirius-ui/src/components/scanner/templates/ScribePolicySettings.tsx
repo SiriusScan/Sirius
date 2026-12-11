@@ -13,7 +13,7 @@ import {
 import type { ScribeModule } from "~/utils/scribeModules";
 import {
   clearModulePolicyArgs,
-  integerInputValue,
+  policyArgInputValue,
   policyArgValueError,
   policyModuleStatus,
   setPolicyArg,
@@ -29,6 +29,9 @@ const TEXT_PLACEHOLDER: Record<string, string> = {
   identifier: "Name or ID",
   host: "Hostname or IP address",
   path: "/path",
+  "cookie-name": "Cookie name",
+  "dns-name": "zone.example",
+  "dnssec-ds": "Key tag, algorithm, digest type, digest",
 };
 
 interface ScribePolicySettingsProps {
@@ -315,13 +318,7 @@ const PolicyArgField: React.FC<{
         value={current}
         disabled={!editable}
         onValueChange={(next) =>
-          onChange(
-            next === UNSET
-              ? undefined
-              : declaration.type === "boolean"
-              ? next === "true"
-              : next
-          )
+          onChange(next === UNSET ? undefined : policyArgInputValue(declaration, next))
         }
       >
         <SelectTrigger id={inputId} className={selectClass}>
@@ -350,10 +347,7 @@ const PolicyArgField: React.FC<{
             ? `${declaration.min}–${declaration.max}`
             : TEXT_PLACEHOLDER[declaration.type]
         }
-        onChange={(e) => {
-          const text = e.target.value;
-          onChange(isInteger ? integerInputValue(text) : text === "" ? undefined : text);
-        }}
+        onChange={(e) => onChange(policyArgInputValue(declaration, e.target.value))}
         className="h-9 border-gray-600 bg-gray-800/50 text-white placeholder:text-gray-500"
         aria-invalid={!!error}
       />

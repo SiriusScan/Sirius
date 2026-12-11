@@ -9,6 +9,10 @@
  * These helpers mirror those rules so the editor can offer the right control
  * and catch mistakes before save. They never decide what a module observes.
  *
+ * Text types follow the scanner's admission rules: `identifier`, `host` and
+ * `path` (app-scanner#33), `cookie-name` (#35), `dns-name` and `dnssec-ds`
+ * (#49). Strings are saved exactly as typed; nothing is trimmed or re-cased.
+ *
  * Saved values the editor cannot interpret (an undeclared name, a declaration
  * type this UI does not know, a module missing from the catalog) are kept
  * exactly as stored until the operator removes them.
@@ -44,12 +48,26 @@ const POLICY_ARG_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const POLICY_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
 const POLICY_HOST =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+// RFC 6265 cookie-name token characters, as admitted by the scanner.
+const POLICY_COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 // Go's unicode.IsControl: C0, DEL and C1.
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
-export type TextPolicyArgType = "identifier" | "host" | "path";
+export const TEXT_POLICY_ARG_TYPES = [
+  "identifier",
+  "host",
+  "path",
+  "cookie-name",
+  "dns-name",
+  "dnssec-ds",
+] as const;
+export type TextPolicyArgType = (typeof TEXT_POLICY_ARG_TYPES)[number];
+
+function isTextPolicyArgType(type: string): type is TextPolicyArgType {
+  return (TEXT_POLICY_ARG_TYPES as readonly string[]).includes(type);
+}
 
 export type PolicyArgDeclaration =
   | { name: string; type: "boolean" }
@@ -119,13 +137,8 @@ export function parsePolicyArgDeclarations(raw: unknown): PolicyArgDeclaration[]
         out.push(values.length > 0 ? { name, type: "enum", values } : unsupported);
         break;
       }
-      case "identifier":
-      case "host":
-      case "path":
-        out.push({ name, type: declaredType });
-        break;
       default:
-        out.push(unsupported);
+        out.push(isTextPolicyArgType(declaredType) ? { name, type: declaredType } : unsupported);
     }
   }
   return out;
@@ -150,6 +163,41 @@ function isRequestPath(value: string): boolean {
   if (/[?#\\\s]/.test(value)) return false;
   // Reject malformed percent escapes, which Go's ParseRequestURI refuses.
   return !/%(?![0-9A-Fa-f]{2})/.test(value);
+}
+
+/** A DNS owner name: LDH or underscore labels, no IP literal, no root dot. */
+function isPolicyDnsName(value: string): boolean {
+  if (value.length > 253 || value.startsWith(".") || value.endsWith(".")) return false;
+  if (isIpLiteral(value)) return false;
+  const labels = value.split(".");
+  return labels.every((label, i) => {
+    if (label.length === 0 || label.length > 63) return false;
+    if (label.startsWith("-") || label.endsWith("-")) return false;
+    if (!/^[A-Za-z0-9_-]+$/.test(label)) return false;
+    return !(i === labels.length - 1 && /^\d+$/.test(label));
+  });
+}
+
+function isCanonicalUint(text: string, min: number, max: number): boolean {
+  if (!/^\d+$/.test(text) || (text.length > 1 && text.startsWith("0"))) return false;
+  const value = Number(text);
+  return value >= min && value <= max;
+}
+
+/** A DS record's presentation form: "<key tag> <algorithm> <2|4> <hex digest>". */
+function isPolicyDnssecDs(value: string): boolean {
+  if (value.length > 256 || value.trim() !== value) return false;
+  const parts = value.split(" ");
+  if (parts.length !== 4) return false;
+  const [keyTag = "", algorithm = "", digestType = "", digest = ""] = parts;
+  const digestLength = digestType === "2" ? 64 : digestType === "4" ? 96 : 0;
+  return (
+    isCanonicalUint(keyTag, 0, 65535) &&
+    isCanonicalUint(algorithm, 1, 254) &&
+    digestLength > 0 &&
+    digest.length === digestLength &&
+    /^[0-9A-Fa-f]+$/.test(digest)
+  );
 }
 
 /**
@@ -193,6 +241,18 @@ export function policyArgValueError(
       return isRequestPath(value)
         ? null
         : "Must be an absolute path without query, fragment or spaces";
+    case "cookie-name":
+      return POLICY_COOKIE_NAME.test(value)
+        ? null
+        : "Must be a cookie name (letters, digits and !#$%&'*+.^_`|~-)";
+    case "dns-name":
+      return isPolicyDnsName(value)
+        ? null
+        : "Must be a DNS name without a trailing dot, not an IP address";
+    case "dnssec-ds":
+      return isPolicyDnssecDs(value)
+        ? null
+        : "Must be a DS record: key tag, algorithm, digest type 2 or 4, hex digest";
   }
 }
 
@@ -209,6 +269,26 @@ export function integerInputValue(text: string): PolicyArgScalar | undefined {
     if (Number.isSafeInteger(parsed)) return parsed;
   }
   return text;
+}
+
+/**
+ * The value an editor control produces from its raw input: the selected
+ * option of a boolean or enum select, or the text of an input. Empty input
+ * means "not set". Text is kept exactly as typed.
+ */
+export function policyArgInputValue(
+  declaration: PolicyArgDeclaration,
+  input: string
+): PolicyArgScalar | undefined {
+  if (input === "") return undefined;
+  switch (declaration.type) {
+    case "boolean":
+      return input === "true" ? true : input === "false" ? false : undefined;
+    case "integer":
+      return integerInputValue(input);
+    default:
+      return input;
+  }
 }
 
 /** Copies the saved field, keeping only modules and values the API can store. */

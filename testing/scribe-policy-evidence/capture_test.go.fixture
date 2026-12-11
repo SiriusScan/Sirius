@@ -1,0 +1,85 @@
+package scan
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/SiriusScan/app-scanner/internal/scribe"
+	"github.com/SiriusScan/go-api/sirius"
+)
+
+const evidenceClock = "2026-12-11T00:00:00Z"
+
+func writeEvidenceReport(t *testing.T, name string, r *http.Request) error {
+	t.Helper()
+	if r.Method != http.MethodPost || r.URL.Path != "/host/with-source" {
+		return fmt.Errorf("unexpected source request %s %s", r.Method, r.URL.Path)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var request SourcedHostRequest
+	if err := json.Unmarshal(body, &request); err != nil {
+		return err
+	}
+	if request.Host.IP != "127.0.0.1" || request.Source.Name != "scribe" {
+		return fmt.Errorf("unexpected source request host or source")
+	}
+	if name == "mysql" {
+		if len(request.Host.Vulnerabilities) != 1 {
+			return fmt.Errorf("expected one lifecycle record")
+		}
+		rec := request.Host.Vulnerabilities[0]
+		fields, _ := rec.Metadata["finding_metadata"].(map[string]any)
+		if fields["evaluated_at"] != evidenceClock {
+			return fmt.Errorf("lifecycle evaluation clock: %v", fields["evaluated_at"])
+		}
+		switch rec.VID {
+		case "SCRIBE-MYSQL-GREETING-MYSQL-SERVER-EOL":
+			name = "mysql-0"
+		case "SCRIBE-MYSQL-GREETING-MARIADB-SERVER-EOL":
+			name = "mysql-1"
+		default:
+			return fmt.Errorf("unexpected lifecycle record %q", rec.VID)
+		}
+	}
+	file, err := os.OpenFile(filepath.Join(os.Getenv("SOURCE_CAPTURE"), name+".json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	_, err = file.Write(body)
+	return err
+}
+
+func captureEvidence(t *testing.T, name, ip string, records []sirius.Vulnerability, port int) {
+	t.Helper()
+	if port != 0 && (len(records) != 1 || records[0].Metadata["port"] != port) {
+		t.Fatalf("selected port %d: %+v", port, records)
+	}
+	t.Setenv("SIRIUS_API_KEY_FILE", "")
+	t.Setenv("SIRIUS_API_KEY", "test-key")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := writeEvidenceReport(t, name, r); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	sm := &ScanManager{ctx: context.Background(), currentScanID: name, apiBaseURL: server.URL, apiHTTPClient: server.Client()}
+	var reports inventoryReportTally
+	if err := sm.submitHostWithSource(sirius.Host{IP: ip, Vulnerabilities: records}, scribe.SourceName, &reports); err != nil {
+		t.Fatal(err)
+	}
+}

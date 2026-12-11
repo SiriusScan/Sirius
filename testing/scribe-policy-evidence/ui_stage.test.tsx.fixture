@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import React from "react";
+import superjson from "superjson";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createTRPCReact, getQueryKey } from "@trpc/react-query";
+import type { DeduplicatedVulnerability, HostFindingObservation, VulnerabilityWithSource } from "~/components/host/types";
+import type { AppRouter } from "~/server/api/root";
+import { api } from "~/utils/api";
+import { HostEvidence, selectHostEvidence } from "./HostEvidence";
+
+type Fields = Record<string, unknown>;
+type CapturedRecord = {
+  vid: string;
+  title: string;
+  metadata: { port: number; protocol: string; finding_metadata: Fields };
+};
+type CapturedPayload = {
+  host: { ip: string; vulnerabilities: CapturedRecord[] };
+  source: { name: string; version: string };
+};
+type StoredRow = {
+  VID: string;
+  Port: number;
+  EndpointPort: number;
+  EndpointProtocol: string;
+  Fields: Fields;
+};
+type SourceResponse = NonNullable<Parameters<typeof selectHostEvidence>[0]>;
+
+void test("round-trips loopback evidence through Community source storage and HostEvidence", () => {
+  const read = (file: string) =>
+    JSON.parse(readFileSync(`${process.env.CROSS_LAYER_OUTPUT}/${file}.json`, "utf8"));
+  const response: SourceResponse = read("source-get");
+  const stored: StoredRow[] = read("jsonb");
+  const trpc = createTRPCReact<AppRouter>();
+  const queryClient = new QueryClient();
+  const client = trpc.createClient({ links: [], transformer: superjson });
+  const host = { ip: "127.0.0.1", hostname: "Loopback fixture", os: "" };
+  const ip = "127.0.0.1";
+  assert.equal(response.IP, ip);
+  queryClient.setQueryData(getQueryKey(api.host.getHostWithSources, { ip }, "query"), response);
+  assert.equal(stored.length, 6);
+  const rows = response.vulnerability_sources;
+  assert.ok(rows);
+  assert.equal(rows.length, 6);
+  const expected = [
+    ["mysql-0", "SCRIBE-MYSQL-GREETING-MYSQL-SERVER-EOL", {
+      product: "MySQL Server", release: "5.7.44", end_of_support_date: "2023-10-25",
+      end_of_support_reached: true, deployment_support_verified: false,
+    }],
+    ["mysql-1", "SCRIBE-MYSQL-GREETING-MARIADB-SERVER-EOL", {
+      product: "MariaDB Server", release: "10.6.28", end_of_support_date: "2026-07-06",
+      end_of_support_reached: true, deployment_support_verified: false,
+    }],
+    ["tls10", "SCRIBE-TLS-NEGOTIATION-TLS10", {
+      protocol: "TLS 1.0", min_tls_version: "tls1.2", tls_version_code: 769,
+      policy_id: "rfc8996-min-tls12", observation_complete: true, policy_match: true,
+    }],
+    ["tls11", "SCRIBE-TLS-NEGOTIATION-TLS11", {
+      protocol: "TLS 1.1", min_tls_version: "tls1.2", tls_version_code: 770,
+      policy_id: "rfc8996-min-tls12", observation_complete: true, policy_match: true,
+    }],
+    ["smb", "SCRIBE-SMB-NEGOTIATE-SIGNING-OPTIONAL", {
+      policy_id: "corp-smb-signing-v1", signing_enabled: true, signing_required: false,
+      observation_complete: true, policy_match: true,
+    }],
+  ] as const;
+  assert.equal(selectHostEvidence(response, ip, "missing-id"), undefined);
+  for (const [file, vid, fields] of expected) {
+    const payload: CapturedPayload = read(`payloads/${file}`);
+    assert.equal(payload.host.ip, ip);
+    assert.equal(payload.source.name, "scribe");
+    const records = payload.host.vulnerabilities;
+    assert.equal(records.length, file === "smb" ? 2 : 1);
+    const ports = new Set<number>();
+    const selected: DeduplicatedVulnerability | undefined = selectHostEvidence(response, ip, vid.toLowerCase());
+    assert.equal(selectHostEvidence(response, "127.0.0.2", vid), undefined);
+    assert.ok(selected, vid);
+    assert.deepEqual(selected.sources, ["scribe"]);
+    assert.equal(selected.observations.length, records.length);
+    const html = renderToStaticMarkup(
+      <trpc.Provider client={client} queryClient={queryClient}>
+        <QueryClientProvider client={queryClient}>
+          <HostEvidence vid={vid} hosts={[host]} />
+        </QueryClientProvider>
+      </trpc.Provider>,
+    );
+    assert.ok(html.includes("Loopback fixture (127.0.0.1)"), vid);
+    assert.ok(html.includes("Finding details"), vid);
+    for (const { vid: capturedVID, title, metadata } of records) {
+      assert.equal(capturedVID, vid);
+      const { port, protocol, finding_metadata: captured } = metadata;
+      assert.ok(Number.isInteger(port) && port > 0);
+      assert.equal(protocol, "tcp");
+      ports.add(port);
+      assert.equal(captured.schema_version, 1);
+      for (const [key, value] of Object.entries(fields)) {
+        assert.equal(captured[key], value, `${vid} ${key}`);
+        assert.ok(html.includes(`>${key}<`) && html.includes(`>${value}<`), `${vid} rendered ${key}`);
+      }
+      const dbRows = stored.filter((row) => row.VID === vid && row.EndpointPort === port);
+      assert.deepEqual(dbRows, [{ VID: vid, Port: port, EndpointPort: port, EndpointProtocol: protocol, Fields: captured }]);
+      const sourceRows: (VulnerabilityWithSource | null)[] = rows.filter((row) => row?.VID === vid && row.endpoint_port === port);
+      assert.equal(sourceRows.length, 1);
+      const [row] = sourceRows;
+      assert.ok(row);
+      assert.equal(row.port, port);
+      assert.equal(row.endpoint_protocol, protocol);
+      assert.equal(row.source, "scribe");
+      assert.equal(row.source_version, payload.source.version);
+      assert.deepEqual((row.finding as { metadata: { finding_metadata: Fields } }).metadata.finding_metadata, captured);
+      const observation: HostFindingObservation | undefined = selected.observations.find(({ key }) => key === `source:scribe|tcp/${port}`);
+      assert.deepEqual(JSON.parse(JSON.stringify(observation?.snapshot?.scribe?.findingFields)), captured);
+      assert.ok(html.includes(`>tcp/${port}<`), vid);
+      assert.ok(html.includes(title), vid);
+    }
+    assert.equal(ports.size, records.length);
+    for (const row of rows) {
+      if (row && row.VID !== vid) assert.ok(!html.includes(row.Title), row.Title);
+    }
+    if (file === "smb") {
+      assert.deepEqual(records.map((r) => r.metadata.finding_metadata.dialect).sort(), ["2.1", "3.1.1"]);
+      for (const dialect of ["2.1", "3.1.1"]) assert.ok(html.includes(`>${dialect}<`));
+    }
+  }
+});

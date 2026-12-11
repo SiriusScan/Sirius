@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+work=$(cd -- "$(mktemp -d)" && pwd -P)
+source "$fixture/../scribe-integration/community.sh"
+
+pg_bin=${POLICY_EVIDENCE_PG_BIN:-$(pg_config --bindir)}
+pg_started=
+cleanup() {
+  if [[ -n "$pg_started" ]]; then "$pg_bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null; fi
+  if [[ ${POLICY_EVIDENCE_KEEP:-0} == 1 ]]; then echo "kept $work"; else rm -rf -- "$work"; fi
+}
+trap cleanup EXIT
+
+fetch_commit() {
+  git -C "$1" fetch -q --depth=2 origin "$2"
+}
+checkout() {
+  local dir="$work/$2"
+  git init -q "$dir"
+  git -C "$dir" remote add origin "https://github.com/SiriusScan/$1.git"
+  fetch_commit "$dir" "$3"
+  git -C "$dir" -c advice.detachedHead=false checkout -q "$3"
+}
+apply_commit() {
+  local dir="$work/$1"
+  fetch_commit "$dir" "$2"
+  git -C "$dir" cherry-pick --no-commit "$2"
+}
+physical() { (cd -- "$1" && pwd -P); }
+
+scanner_policy=a0d2da11bdee8c68cd3fa4317e6d3984ac20bf1e  # app-scanner#33
+scanner_mysql=4ffd62206c248663b890e47473caf62e62a8c764   # app-scanner#45
+scanner_tls=42707ddaa8cfac937c696b3bd62687f9d848170a     # app-scanner#46
+scanner_smb=873f3ac8e3df25e2c9fab74a9ed4a96540103c3a     # app-scanner#47
+scripts_mysql=1fe38906ab8825dc3a2d9552be787089175d431d  # sirius-scripts#31
+scripts_tls=f426d464acb118d27f3f4352a84fb02b2b532811    # sirius-scripts#33
+scripts_smb=f721c552f94e172958b986c3be683a2a0109423c    # sirius-scripts#35
+
+out="$work/out"
+mkdir -p "$out/payloads"
+GOWORK=off go build -o "$work/make-overlay" "$fixture/overlay.go"
+
+run_scanner() {
+  local phase=$1 scanner_root=$2 catalog_root=$3 scanner_pin=$4 catalog_pin=$5 test=$6
+  local scanner catalog
+  if [[ -n "$scanner_root" ]]; then
+    scanner=$(physical "$scanner_root")
+  else
+    checkout app-scanner "scanner-$phase" "$scanner_pin"
+    scanner="$work/scanner-$phase"
+    if [[ "$phase" != mysql ]]; then apply_commit "scanner-$phase" "$scanner_policy"; fi
+  fi
+  if [[ -n "$catalog_root" ]]; then
+    catalog=$(physical "$catalog_root")
+  else
+    checkout sirius-scripts "scripts-$phase" "$catalog_pin"
+    catalog="$work/scripts-$phase"
+  fi
+  echo "== scanner $phase"
+  (
+    cd "$scanner"
+    git log -1 --format='scanner %H'
+    git -C "$catalog" log -1 --format='catalog %H'
+    GOWORK=off go list -mod=readonly -m github.com/SiriusScan/scribe
+    "$work/make-overlay" "$phase" "$scanner" "$catalog" "$fixture" "$work/overlay-$phase" > "$work/$phase.json"
+    unset MYSQL_GREETING_LIVE_MARIADB_PORT
+    env GOWORK=off DB_HOST=127.0.0.1 DB_PORT=1 SOURCE_CAPTURE="$out/payloads" \
+      MYSQL_GREETING_SCRIPTS="$catalog" TLS_NEGOTIATION_REPO="$catalog" SMB_CATALOG_REPO="$catalog" \
+      go test -mod=readonly -short -race -count=1 -overlay "$work/$phase.json" -run "^$test$" ./internal/scan
+    if [[ ${POLICY_EVIDENCE_SUITES:-0} == 1 ]]; then
+      env GOWORK=off DB_HOST=127.0.0.1 DB_PORT=1 \
+        go test -mod=readonly -short -race -count=1 ./internal/scribe/... ./internal/scan/... ./modules/nmap/...
+    fi
+  )
+}
+
+run_scanner mysql "${POLICY_EVIDENCE_MYSQL_SCANNER:-}" "${POLICY_EVIDENCE_MYSQL_CATALOG:-}" "$scanner_mysql" "$scripts_mysql" TestMySQLGreetingSourceAndAdmission
+run_scanner tls "${POLICY_EVIDENCE_TLS_SCANNER:-}" "${POLICY_EVIDENCE_TLS_CATALOG:-}" "$scanner_tls" "$scripts_tls" TestTLSNegotiationCommunityProfileAdmissionEndToEnd
+run_scanner smb "${POLICY_EVIDENCE_SMB_SCANNER:-}" "${POLICY_EVIDENCE_SMB_CATALOG:-}" "$scanner_smb" "$scripts_smb" TestRegisteredSMBNegotiateCommunityProfilePolicyArgs
+
+echo "== Community API and disposable PostgreSQL"
+checkout Sirius sirius "$sirius_profiles"
+apply_commit sirius "$sirius_evidence"
+apply_commit sirius "$sirius_endpoints"
+checkout go-api go-api "$goapi_endpoint"
+write_community_api_workspace
+
+"$pg_bin/initdb" -D "$work/db" -U postgres --auth=trust > "$work/initdb.log"
+"$pg_bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -o "-k '$work' -p 5432 -c listen_addresses=''" -w start
+pg_started=1
+cp "$fixture/api_stage.go.fixture" "$work/api-stage.go"
+(
+  cd "$work/sirius/sirius-api"
+  env GOWORK="$work/api.work" DB_HOST="$work" DB_PORT=5432 DB_USER=postgres DB_PASSWORD= DB_NAME=postgres \
+    DB_SSLMODE=disable SIRIUS_SCHEMA_AUTO_MIGRATE=false SIRIUS_SCHEMA_FORCE_RESET=false \
+    go run "$work/api-stage.go" "$out/payloads" "$out"
+)
+
+echo "== Community HostEvidence"
+(
+  cd "$work/sirius/sirius-ui"
+  if [[ -n ${POLICY_EVIDENCE_NODE_MODULES:-} ]]; then
+    ln -s "$(physical "$POLICY_EVIDENCE_NODE_MODULES")" node_modules
+  else
+    npm ci --ignore-scripts --no-audit --no-fund
+  fi
+  cp "$fixture/ui_stage.test.tsx.fixture" src/components/vulnerability/zz-policy-evidence.integration.test.tsx
+  CROSS_LAYER_OUTPUT="$out" node_modules/.bin/tsx --test \
+    src/components/vulnerability/{HostEvidence.test.tsx,zz-policy-evidence.integration.test.tsx}
+)
+echo "policy evidence integration passed"

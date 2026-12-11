@@ -12,8 +12,8 @@
   },
   "schema": {
     "ledger_table": "schema_migrations_core",
-    "latest_migration": "012_scan_history_journal",
-    "go_api_version": "18f26a4cacb098975791be91d13f2a88eca546b1"
+    "latest_migration": "013_host_vulnerability_endpoint",
+    "go_api_version": "09118233f31f7df143c55adc241deb149ee81497"
   },
   "contracts": {
     "rest_api": "1.0.0",
@@ -38,8 +38,8 @@
   "component_dependencies": {
     "sirius-api": {
       "source_commit": "0123456789abcdef0123456789abcdef01234567",
-      "go_api_version": "v0.0.38",
-      "go_api_commit": "18f26a4cacb098975791be91d13f2a88eca546b1"
+      "go_api_version": "v0.0.39-0.20261211154358-09118233f31f",
+      "go_api_commit": "09118233f31f7df143c55adc241deb149ee81497"
     },
     "app-scanner": {
       "go_api_version": "v0.0.36",
@@ -56,7 +56,7 @@
   "component_pins": {
     "APP_SYSTEM_MONITOR_COMMIT_SHA": "abbeea729b909a239a376806f5b3541bc3b585bc",
     "APP_ADMINISTRATOR_COMMIT_SHA": "b156de9ebfa79f74c776187ac29f1016e5397a80",
-    "GO_API_COMMIT_SHA": "18f26a4cacb098975791be91d13f2a88eca546b1",
+    "GO_API_COMMIT_SHA": "09118233f31f7df143c55adc241deb149ee81497",
     "APP_SCANNER_COMMIT_SHA": "68fbaa435b2b99af8f52883793819b952f48002f",
     "APP_TERMINAL_COMMIT_SHA": "55d76dc405e6c2d49ae39222705d5fa24a4343c0",
     "SIRIUS_NSE_COMMIT_SHA": "b4a6590d9c6c8ba0b9ca2f55bf2550f52c4a162c",

@@ -314,6 +314,21 @@ inventory submissions as part of the network scan state. The deployment
 retains the scanner's Go SDK v0.0.36 and pingpp module locks. Core projects the
 summary in the scanner dashboard, exports and REST status.
 
+### December 11 draft promotion for endpoint-scoped findings
+
+This is a draft and is not yet releasable. The API module locks, one-shot
+migrator and engine SDK source point at go-api commit
+`09118233f31f7df143c55adc241deb149ee81497`, the head of
+SiriusScan/go-api#41, through pseudo-version
+`v0.0.39-0.20261211154358-09118233f31f`. That commit adds core migration
+`013_host_vulnerability_endpoint`, which keeps one vulnerability observation
+per host, source and reported endpoint. Release generation requires a tagged
+SDK, so before merge, replace the pseudo-version and SHA with the go-api
+release tag and its merged commit, and add that tag to `sdk_releases`. Apply
+013 together with the API image: pre-013 writers fail closed against the new
+key. The scanner and agent keep their own SDK locks. The packaged terminal
+builds against this SDK source via `../go-api`.
+
 ## Risk register
 
 - `**app-scanner` sed → source rewrite (Phase 2)** is the highest-risk

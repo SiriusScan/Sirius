@@ -8,6 +8,11 @@
  */
 import { isValidScribeModuleId } from "./nseScriptIds";
 import { isCveId } from "./vulnerabilityIds";
+import {
+  applyAdmittedPolicyArgs,
+  parsePolicyArgDeclarations,
+  type PolicyArgDeclaration,
+} from "./scribePolicyArgs";
 
 export const SCRIBE_MANIFEST_KEY = "scribe:manifest";
 export const SCRIBE_MODULE_KEY_PREFIX = "scribe:module:";
@@ -36,6 +41,8 @@ export interface ScribeModule {
   capabilities: string[];
   enabledByDefault: boolean;
   references: string[];
+  /** Operator settings the module accepts on a scan profile (manifest `policy_args`). */
+  policyArgs: PolicyArgDeclaration[];
 }
 
 export interface ScribeModuleCatalog {
@@ -45,6 +52,11 @@ export interface ScribeModuleCatalog {
   commit: string;
   /** RFC3339 time of the last successful sync, or "" when unknown. */
   syncedAt: string;
+  /**
+   * True when the scanner published `admitted_policy_args`. Otherwise every
+   * declared policy setting is read-only (see applyAdmittedPolicyArgs).
+   */
+  policyArgsReported: boolean;
   modules: ScribeModule[];
 }
 
@@ -61,6 +73,7 @@ export const EMPTY_SCRIBE_CATALOG: ScribeModuleCatalog = {
   version: "",
   commit: "",
   syncedAt: "",
+  policyArgsReported: false,
   modules: [],
 };
 
@@ -120,6 +133,7 @@ export function parseScribeModuleEntry(
     capabilities: readStringList(entry.capabilities),
     enabledByDefault: entry.enabled_by_default === true,
     references: readStringList(entry.references),
+    policyArgs: parsePolicyArgDeclarations(entry.policy_args),
   };
 }
 
@@ -170,11 +184,19 @@ export function parseScribeManifest(raw: string | null | undefined): ScribeModul
     if (byId) Object.entries(byId).forEach(([key, value]) => add(value, key));
   }
 
+  // Scanners that predate admitted_policy_args omit it: settings stay read-only.
+  const admitted = asRecord(root.admitted_policy_args);
+  modules.forEach((module) => {
+    const names = admitted ? readStringList(admitted[module.id]) : null;
+    module.policyArgs = applyAdmittedPolicyArgs(module.policyArgs, names);
+  });
+
   return {
     name: readString(root.name),
     version: readString(root.version),
     commit: readString(root.commit),
     syncedAt: readString(root.synced_at),
+    policyArgsReported: admitted !== null,
     modules: Array.from(modules.values()).sort((a, b) =>
       a.title.localeCompare(b.title) || a.id.localeCompare(b.id)
     ),

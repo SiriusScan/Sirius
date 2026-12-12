@@ -43,6 +43,14 @@ import {
   partitionScriptRefs,
 } from "~/utils/nseScriptIds";
 import ScribeModuleSelector from "./ScribeModuleSelector";
+import ScribePolicySettings from "./ScribePolicySettings";
+import {
+  buildPolicyArgsPayload,
+  formatPolicyArgIssue,
+  readSavedPolicyArgs,
+  reviewPolicyArgs,
+  type ScribePolicyArgs,
+} from "~/utils/scribePolicyArgs";
 
 interface TemplateEditorTabProps {
   templateId?: string;
@@ -59,6 +67,9 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
   // separately and saved back as `scribe:<id>`.
   const [selectedScripts, setSelectedScripts] = useState<string[]>([]);
   const [selectedScribeModules, setSelectedScribeModules] = useState<string[]>([]);
+  // Per-module Scribe settings, including ones for modules that are currently
+  // deselected (not saved unless the module is selected again).
+  const [scribePolicyArgs, setScribePolicyArgs] = useState<ScribePolicyArgs>({});
   // "Include Sirius default modules": the reserved `sirius:defaults` entry.
   // On for a new profile; set from the stored profile when editing.
   const [includeDefaults, setIncludeDefaults] = useState(true);
@@ -167,6 +178,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       );
       setSelectedScripts(refs.nse);
       setSelectedScribeModules(refs.scribe);
+      setScribePolicyArgs(readSavedPolicyArgs(existingTemplate.scribe_policy_args));
       setStoredIncludesDefaults(refs.includesDefaults);
       setIncludeDefaults(
         initialIncludeDefaults({
@@ -250,6 +262,15 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       selectedScripts,
       storedIncludesDefaults,
     ]
+  );
+
+  const scribeCatalogById = useMemo(
+    () => new Map(scribeModules.map((module) => [module.id, module])),
+    [scribeModules]
+  );
+  const scribePolicyArgsPayload = useMemo(
+    () => buildPolicyArgsPayload(scribePolicyArgs, enabledScriptRefs),
+    [enabledScriptRefs, scribePolicyArgs]
   );
 
   const vulnerabilityPhaseEnabled = useMemo(
@@ -397,6 +418,22 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       toast.error("At least one scan phase is required");
       return false;
     }
+    const policyReview = reviewPolicyArgs(
+      scribePolicyArgsPayload,
+      enabledScriptRefs,
+      scribeCatalogById
+    );
+    if (policyReview.errors.length > 0) {
+      toast.error("Fix Scribe module settings before saving", {
+        description: policyReview.errors.slice(0, 3).map(formatPolicyArgIssue).join("; "),
+      });
+      return false;
+    }
+    if (policyReview.warnings.length > 0) {
+      toast.warning("Some saved Scribe module settings are kept unchanged", {
+        description: policyReview.warnings.slice(0, 3).map(formatPolicyArgIssue).join("; "),
+      });
+    }
     if (missingScripts.length > 0) {
       toast.warning("Profile includes scripts not yet in the local catalog", {
         description: "Saving anyway; the scanner will run available scripts and warn on missing ones.",
@@ -424,6 +461,8 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     name: targetName.trim(),
     description: description.trim(),
     enabled_scripts: enabledScriptRefs,
+    // Always explicit: the editor owns these settings, and {} clears them.
+    scribe_policy_args: scribePolicyArgsPayload,
     type: "custom" as const,
     scan_options: {
       scan_types: scanTypes,
@@ -1279,6 +1318,15 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
           }
         />
       )}
+
+      <ScribePolicySettings
+        modules={scribeModules}
+        catalogLoaded={!!scribeCatalog && !scribeError}
+        policyArgsReported={scribeCatalog?.policyArgsReported === true}
+        enabledScripts={enabledScriptRefs}
+        args={scribePolicyArgs}
+        onChange={setScribePolicyArgs}
+      />
 
       {/* Sticky Save Bar */}
       <div className="sticky bottom-0 z-10 flex justify-between gap-2 border-t border-gray-700 bg-gray-900/95 p-4 backdrop-blur-sm">

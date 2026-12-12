@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Disposable, opt-in cross-repository test of Scribe profile settings:
+# scanner catalog publication -> UI module router -> editor serialization ->
+# Community API save/reopen -> scanner admission and module execution.
+set -euo pipefail
+
+repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+here="$repo_root/testing/scribe-policy-settings"
+cases="$here/cases.json"
+test_dir=$(mktemp -d)
+valkey_pid=""
+api_pid=""
+cleanup() {
+  for pid in $api_pid $valkey_pid; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  rm -rf -- "$test_dir"
+}
+trap cleanup EXIT
+
+valkey_bin=$(command -v valkey-server || command -v redis-server || true)
+valkey_cli=$(command -v valkey-cli || command -v redis-cli || true)
+if [[ -z "$valkey_bin" || -z "$valkey_cli" ]]; then
+  echo 'valkey-server and valkey-cli (or redis-server and redis-cli) are required' >&2
+  exit 1
+fi
+if [[ ! -d "$repo_root/sirius-ui/node_modules" ]]; then
+  echo 'Install UI dependencies first: (cd sirius-ui && npm ci)' >&2
+  exit 1
+fi
+
+# Disposable ValKey on a random loopback port, without persistence.
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+"$valkey_bin" --bind 127.0.0.1 --port "$port" --save '' --appendonly no \
+  --dir "$test_dir" --logfile "$test_dir/valkey.log" &
+valkey_pid=$!
+export VALKEY_ADDR="127.0.0.1:$port" VALKEY_HOST=127.0.0.1 VALKEY_PORT="$port"
+for attempt in {1..50}; do
+  if "$valkey_cli" -h 127.0.0.1 -p "$port" PING >/dev/null 2>&1; then break; fi
+  if [[ "$attempt" == 50 ]]; then echo 'ValKey did not start' >&2; exit 1; fi
+  sleep 0.1
+done
+
+# The real Community template routes from this checkout, backed by that ValKey.
+mkdir -p "$test_dir/api"
+cp "$here/api_harness.go.fixture" "$test_dir/api/main.go"
+cat > "$test_dir/api/go.mod" <<MOD
+module scribepolicye2e
+
+go 1.24.0
+
+require github.com/SiriusScan/sirius-api v0.0.0
+
+replace github.com/SiriusScan/sirius-api => $repo_root/sirius-api
+MOD
+cp "$repo_root/sirius-api/go.sum" "$test_dir/api/go.sum"
+(cd "$test_dir/api" && GOWORK=off GOFLAGS=-mod=mod go build -o "$test_dir/api-harness" .)
+"$test_dir/api-harness" > "$test_dir/api.url" 2> "$test_dir/api.log" &
+api_pid=$!
+for attempt in {1..50}; do
+  if [[ -s "$test_dir/api.url" ]]; then break; fi
+  if [[ "$attempt" == 50 ]]; then cat "$test_dir/api.log" >&2; echo 'API harness did not start' >&2; exit 1; fi
+  sleep 0.1
+done
+api_url=$(head -n1 "$test_dir/api.url")
+printf 'e2e-local-key' > "$test_dir/api.key"
+
+git clone --quiet --no-checkout https://github.com/SiriusScan/app-scanner.git "$test_dir/scanner"
+
+# Check out one scanner revision: the first listed PR commit, with each later
+# one merged in. The only conflict allowed is two PRs adding types to the same
+# `case` line of policy_args.go decode; it resolves to the union of both lists.
+compose_scanner() {
+  local spec=$1 first=1 ref sha
+  while read -r ref sha; do
+    git -C "$test_dir/scanner" fetch --quiet origin "$ref"
+    [[ $(git -C "$test_dir/scanner" rev-parse FETCH_HEAD) == "$sha" ]] ||
+      { echo "$ref is no longer at $sha" >&2; exit 1; }
+    if [[ $first == 1 ]]; then
+      git -C "$test_dir/scanner" checkout --quiet --force --detach "$sha"
+      first=0
+    elif ! git -C "$test_dir/scanner" -c user.name=e2e -c user.email=e2e@localhost merge --quiet --no-edit "$sha" >/dev/null 2>&1; then
+      python3 - "$test_dir/scanner" <<'PY'
+import re, subprocess, sys
+repo = sys.argv[1]
+conflicted = subprocess.run(["git", "-C", repo, "diff", "--name-only", "--diff-filter=U"],
+                            capture_output=True, text=True, check=True).stdout.split()
+if conflicted != ["internal/scribe/policy_args.go"]:
+    sys.exit(f"unexpected merge conflicts: {conflicted}")
+path = f"{repo}/internal/scribe/policy_args.go"
+text = open(path).read()
+block = re.compile(r"<<<<<<< [^\n]*\n(\tcase [^\n]*:)\n=======\n(\tcase [^\n]*:)\n>>>>>>> [^\n]*\n")
+def union(match):
+    names = []
+    for line in match.groups():
+        for name in re.findall(r'"[^"]*"', line):
+            if name not in names:
+                names.append(name)
+    return "\tcase " + ", ".join(names) + ":\n"
+text, count = block.subn(union, text)
+if count != 1 or "<<<<<<<" in text:
+    sys.exit("policy_args.go conflict is not a single case-line union")
+open(path, "w").write(text)
+PY
+      git -C "$test_dir/scanner" add internal/scribe/policy_args.go
+      git -C "$test_dir/scanner" -c user.name=e2e -c user.email=e2e@localhost commit --quiet --no-edit
+    fi
+  done < <(python3 -c 'import json,sys; [print(p["ref"], p["sha"]) for p in json.loads(sys.argv[1])]' "$spec")
+}
+
+for case_name in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))))' "$cases"); do
+  spec=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]]["scanner"]))' "$cases" "$case_name")
+  echo "== $case_name: app-scanner $(python3 -c 'import json,sys; print(" + ".join(p["ref"].split("/")[1] and "#"+p["ref"].split("/")[1]+"@"+p["sha"][:7] for p in json.loads(sys.argv[1])))' "$spec")"
+  compose_scanner "$spec"
+  (cd "$test_dir/scanner" && GOWORK=off go vet ./internal/scribe >/dev/null)
+  cp "$here/scanner_policy_e2e_test.go.fixture" "$test_dir/scanner/internal/scan/zz_policy_e2e_test.go"
+  base="$test_dir/modules-$case_name"
+  mkdir -p "$base"
+  "$valkey_cli" -h 127.0.0.1 -p "$port" FLUSHALL >/dev/null
+  scanner_test() {
+    (cd "$test_dir/scanner" && GOWORK=off POLICY_E2E_CASES="$cases" POLICY_E2E_CASE="$case_name" \
+      POLICY_E2E_BASE="$base" go test -short ./internal/scan -run "^$1\$" -count=1 -v) > "$test_dir/scanner.log" 2>&1 ||
+      { cat "$test_dir/scanner.log" >&2; exit 1; }
+    grep -E '^(--- |ok)|zz_policy_e2e' "$test_dir/scanner.log"
+    grep -q -- "--- PASS: $1" "$test_dir/scanner.log" || { echo "$1 did not run" >&2; exit 1; }
+  }
+  scanner_test TestPolicyE2EPublishCatalog
+  (cd "$repo_root/sirius-ui" && POLICY_E2E_CASES="$cases" POLICY_E2E_CASE="$case_name" \
+    SIRIUS_API_URL="$api_url" SIRIUS_API_KEY_FILE="$test_dir/api.key" \
+    npx tsx --test src/server/api/routers/scribe-policy-settings.e2e.test.tsx) > "$test_dir/ui.log" 2>&1 ||
+    { cat "$test_dir/ui.log" >&2; exit 1; }
+  grep -E '^(✔|ℹ (pass|skipped))' "$test_dir/ui.log"
+  grep -q '^ℹ pass 1$' "$test_dir/ui.log" || { cat "$test_dir/ui.log" >&2; echo 'UI step did not run' >&2; exit 1; }
+  scanner_test TestPolicyE2EAdmitSavedProfile
+  rm "$test_dir/scanner/internal/scan/zz_policy_e2e_test.go"
+done
+echo 'All cases passed.'

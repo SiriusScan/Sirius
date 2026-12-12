@@ -1,0 +1,195 @@
+package scan
+
+// Copied into a disposable app-scanner checkout by
+// testing/scribe-policy-settings/run. It publishes a real Scribe catalog to
+// ValKey and, after the Community UI and API saved a profile, admits that
+// stored profile and runs the selected modules with the admitted settings.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/SiriusScan/app-scanner/internal/scribe"
+	"github.com/SiriusScan/go-api/sirius/store"
+)
+
+type policyE2ECase struct {
+	TemplateID string `json:"template_id"`
+	Selected   []string
+	Modules    map[string]struct {
+		EnabledByDefault bool                       `json:"enabled_by_default"`
+		PolicyArgs       map[string]json.RawMessage `json:"policy_args"`
+	} `json:"modules"`
+	Final   map[string]map[string]json.RawMessage `json:"final"`
+	Refused *struct {
+		TemplateID string `json:"template_id"`
+		Error      string `json:"error"`
+	} `json:"refused"`
+}
+
+func loadPolicyE2ECase(t *testing.T) policyE2ECase {
+	t.Helper()
+	data, err := os.ReadFile(os.Getenv("POLICY_E2E_CASES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]policyE2ECase
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	c, ok := cases[os.Getenv("POLICY_E2E_CASE")]
+	if !ok {
+		t.Fatalf("unknown case %q", os.Getenv("POLICY_E2E_CASE"))
+	}
+	return c
+}
+
+// luaLiteral renders a JSON scalar as a Lua literal.
+func luaLiteral(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
+	}
+	switch v := value.(type) {
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatInt(int64(v), 10)
+	case string:
+		return strconv.Quote(v)
+	}
+	t.Fatalf("unexpected scalar %s", raw)
+	return ""
+}
+
+// A module that reports one finding only when it receives exactly the
+// expected settings: same names, same Lua types (integer, boolean, string)
+// and same values.
+func expectingModule(t *testing.T, expected map[string]json.RawMessage) string {
+	names := make([]string, 0, len(expected))
+	for name := range expected {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var table strings.Builder
+	for _, name := range names {
+		fmt.Fprintf(&table, "  %s = %s,\n", name, luaLiteral(t, expected[name]))
+	}
+	return `local expected = {
+` + table.String() + `}
+return {
+  api_version = 1,
+  action = function(target, args)
+    for k, v in pairs(expected) do
+      if args[k] ~= v or type(args[k]) ~= type(v) or math.type(args[k]) ~= math.type(v) then return {} end
+    end
+    for k in pairs(args) do
+      if expected[k] == nil then return {} end
+    end
+    return { findings = {{ id = "settings-received", title = "Settings received", severity = "info" }} }
+  end,
+}`
+}
+
+func policyE2EStore(t *testing.T) store.KVStore {
+	t.Helper()
+	if os.Getenv("VALKEY_ADDR") == "" {
+		t.Skip("VALKEY_ADDR is not set")
+	}
+	kv, err := store.NewValkeyStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kv.Close() })
+	return kv
+}
+
+func TestPolicyE2EPublishCatalog(t *testing.T) {
+	c := loadPolicyE2ECase(t)
+	kv := policyE2EStore(t)
+	modules := map[string]scribeFixtureModule{}
+	for id, m := range c.Modules {
+		modules[id] = scribeFixtureModule{
+			source:   expectingModule(t, c.Final[id]),
+			defaults: m.EnabledByDefault,
+			extra:    map[string]any{"policy_args": m.PolicyArgs},
+		}
+	}
+	base := os.Getenv("POLICY_E2E_BASE")
+	writeScribeModules(t, base, modules)
+	catalog := scribe.NewCatalog(base, kv)
+	if err := catalog.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for id := range c.Modules {
+		module, ok := catalog.Lookup(id)
+		if !ok || len(module.PolicyArgs) != len(c.Modules[id].PolicyArgs) {
+			t.Fatalf("catalog did not load %s with its declarations: %+v", id, module.PolicyArgs)
+		}
+	}
+}
+
+func TestPolicyE2EAdmitSavedProfile(t *testing.T) {
+	c := loadPolicyE2ECase(t)
+	kv := policyE2EStore(t)
+	ctx := context.Background()
+	catalog := scribe.NewCatalog(os.Getenv("POLICY_E2E_BASE"), nil)
+	if err := catalog.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := scribe.NewRunner(catalog, scribe.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+
+	templates := NewTemplateManager(kv)
+	plan, err := resolveScanPlanWithModules(ctx, ScanOptions{TemplateID: c.TemplateID},
+		templates.GetTemplate, &scribeRuntime{catalog: catalog, runner: runner}, nil)
+	if err != nil {
+		t.Fatalf("scanner refused the saved profile: %v", err)
+	}
+	if len(plan.scribePolicyArgs) != len(c.Final) {
+		t.Fatalf("admitted modules %v, want %v", plan.scribePolicyArgs, c.Final)
+	}
+	for id, want := range c.Final {
+		got := plan.scribePolicyArgs[id]
+		if len(got) != len(want) {
+			t.Fatalf("%s admitted %v, want %v", id, got, want)
+		}
+		for name, raw := range want {
+			if !bytes.Equal(got[name], raw) {
+				t.Fatalf("%s.%s admitted %s, want %s", id, name, got[name], raw)
+			}
+		}
+	}
+
+	selection := scribe.Selection{IDs: plan.scribeSelection, PolicyArgs: plan.scribePolicyArgs}
+	facts := scribe.HostFacts{IP: "127.0.0.1", Ports: []scribe.PortFact{{Port: 80, Protocol: "tcp", State: "open"}}}
+	records, summary, err := runner.RunForHost(ctx, facts, selection)
+	// Every selected module reports only if it received exactly its final
+	// settings (none for a module without settings).
+	if err != nil || summary.Completed != len(plan.scribeSelection) || len(records) != len(plan.scribeSelection) {
+		t.Fatalf("modules did not receive the saved settings: records=%v summary=%+v err=%v", records, summary, err)
+	}
+	t.Logf("admitted %s: %v; module findings: %d", c.TemplateID, plan.scribePolicyArgs, len(records))
+
+	// A profile that still holds a setting this scanner cannot decode is
+	// refused before any module runs.
+	if c.Refused != nil {
+		_, err := resolveScanPlanWithModules(ctx, ScanOptions{TemplateID: c.Refused.TemplateID},
+			templates.GetTemplate, &scribeRuntime{catalog: catalog, runner: runner}, nil)
+		if err == nil || !strings.Contains(err.Error(), c.Refused.Error) {
+			t.Fatalf("admission of %s: err = %v, want %q", c.Refused.TemplateID, err, c.Refused.Error)
+		}
+		t.Logf("refused %s: %v", c.Refused.TemplateID, err)
+	}
+}

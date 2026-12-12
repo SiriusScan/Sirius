@@ -1,0 +1,28 @@
+// Serves the real Community template routes, backed by the ValKey at
+// VALKEY_ADDR, on a loopback port. It prints the base URL once listening.
+// The production API key middleware is not mounted.
+package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+
+	"github.com/SiriusScan/sirius-api/routes"
+	"github.com/gofiber/fiber/v2"
+)
+
+func main() {
+	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+	(&routes.TemplateRouteSetter{}).SetupRoutes(app)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Printf("http://%s\n", listener.Addr())
+	if err := app.Listener(listener); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

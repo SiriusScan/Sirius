@@ -182,6 +182,14 @@ func isValidSingleHostIP(ip string) bool {
 	return net.ParseIP(candidate) != nil
 }
 
+func hostLookupError(c *fiber.Ctx, err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "host not found"})
+	}
+	slog.Error("Host lookup failed", "error", err)
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "host lookup failed"})
+}
+
 // GetHost handles the GET /host/{id} route with optional enhanced data
 func GetHost(c *fiber.Ctx) error {
 	hostID := c.Params("id")
@@ -208,9 +216,7 @@ func GetHost(c *fiber.Ctx) error {
 			// Fallback to basic response if enhanced data unavailable
 			hostData, fallbackErr := host.GetHost(hostID)
 			if fallbackErr != nil {
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-					"error": fallbackErr.Error(),
-				})
+				return hostLookupError(c, fallbackErr)
 			}
 			return c.JSON(hostData)
 		}
@@ -238,9 +244,7 @@ func GetHost(c *fiber.Ctx) error {
 	// Use basic GetHost function for backward compatibility
 	hostData, err := host.GetHost(hostID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return hostLookupError(c, err)
 	}
 
 	// Check if client wants source information (legacy support)

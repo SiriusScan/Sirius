@@ -138,6 +138,12 @@ Legacy product routes (`/host`, `/vulnerability`, `/templates`,
 `/api/agent-templates`, `/app`) remain classified but are outside the versioned
 OpenAPI document until a later migration.
 
+### Legacy Host Lookup
+
+`GET /host/{id}` looks up a host by its IPv4 or IPv6 address. A scan's
+`hid` cannot be used here. Both basic and enhanced requests return HTTP 404
+when no host matches. Database failures return HTTP 500.
+
 ### Legacy Host History
 
 `GET /host/{id}/history` accepts a concrete IPv4 or IPv6 address. Its default

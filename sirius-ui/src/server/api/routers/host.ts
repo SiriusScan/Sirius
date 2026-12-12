@@ -31,11 +31,34 @@ export type SiriusHost = {
   users?: User[];
 };
 
-type Port = {
+export type Port = {
   number: number;
   protocol: string;
   state: string;
+  service_name?: string;
+  service_product?: string;
+  service_version?: string;
+  service_extrainfo?: string;
 };
+
+export function mapHostPorts(ports?: Port[] | null): Port[] {
+  if (!Array.isArray(ports)) return [];
+  return ports.map((port) => ({
+    number: port.number,
+    protocol: port.protocol,
+    state: port.state,
+    ...(port.service_name !== undefined ? { service_name: port.service_name } : {}),
+    ...(port.service_product !== undefined
+      ? { service_product: port.service_product }
+      : {}),
+    ...(port.service_version !== undefined
+      ? { service_version: port.service_version }
+      : {}),
+    ...(port.service_extrainfo !== undefined
+      ? { service_extrainfo: port.service_extrainfo }
+      : {}),
+  }));
+}
 
 type User = {
   id: string;
@@ -629,6 +652,7 @@ export const hostRouter = createTRPCRouter({
             tags: host.tags || [],
             // Make sure we have properly structured Vulnerability objects
             vulnerabilities: host.vulnerabilities || [],
+            ports: mapHostPorts(host.ports),
           };
         }
       );
@@ -678,6 +702,7 @@ export const hostRouter = createTRPCRouter({
             vulnerabilities: host.vulnerabilities
               ? [...host.vulnerabilities]
               : [],
+            ports: mapHostPorts(host.ports),
           };
         });
 
@@ -823,21 +848,6 @@ export const hostRouter = createTRPCRouter({
         return response.data;
       } catch (error) {
         console.error("Error fetching enhanced host data:", error);
-        return null;
-      }
-    }),
-
-  // Get host system fingerprint data
-  getHostSystemFingerprint: protectedProcedure
-    .input(z.object({ ip: z.string() }))
-    .query(async ({ input }) => {
-      const { ip } = input;
-      const ipSegment = encodePathSegment(ip, "host IP");
-      try {
-        const response = await httpClient.get(`host/${ipSegment}/fingerprint`);
-        return response.data;
-      } catch (error) {
-        console.error("Error fetching host system fingerprint:", error);
         return null;
       }
     }),

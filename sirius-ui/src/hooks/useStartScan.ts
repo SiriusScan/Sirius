@@ -28,6 +28,20 @@ interface ScanRequest {
   priority: number;
 }
 
+/**
+ * Encodes a UTF-8 string to base64 safely (unlike raw `btoa`, which throws
+ * InvalidCharacterError on non-Latin-1 code points).
+ */
+export function encodeUtf8Base64(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export const useStartScan = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,7 +142,7 @@ export const useStartScan = () => {
 
       await updateScan.mutateAsync({
         key: "currentScan",
-        value: btoa(JSON.stringify(scan)),
+        value: encodeUtf8Base64(JSON.stringify(scan)),
       });
 
       // Dispatch network scan if we have targets

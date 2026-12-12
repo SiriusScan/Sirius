@@ -36,6 +36,39 @@ export const getBaseUrl = (): string => {
 };
 
 /**
+ * Sanitize a post-login return URL so only safe same-origin relative paths
+ * (e.g. "/scanner?target=10.0.0.1") are accepted. Blocks absolute URLs,
+ * protocol-relative URLs ("//evil.com"), backslash tricks ("/\evil.com"),
+ * and malformed encodings.
+ */
+export const sanitizeReturnUrl = (
+  raw: string | string[] | undefined,
+  fallback = "/dashboard",
+): string => {
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (!candidate) return fallback;
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(candidate).trim();
+  } catch {
+    return fallback;
+  }
+
+  if (
+    !decoded ||
+    decoded === "/" ||
+    !/^\/(?!\/)/.test(decoded) ||
+    decoded.startsWith("/\\") ||
+    /[\r\n]/.test(decoded)
+  ) {
+    return fallback;
+  }
+
+  return decoded;
+};
+
+/**
  * Create a redirect URL that preserves the current domain
  */
 export const createRedirectUrl = (path: string): string => {

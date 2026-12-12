@@ -137,11 +137,6 @@ const Dashboard: NextPage = () => {
             title="Total Vulnerabilities"
             value={data?.vulnerabilities.total || 0}
             icon={Target}
-            trend={
-              data?.vulnerabilities.total
-                ? { value: "+12 this week", direction: "up" }
-                : undefined
-            }
             cta={{ label: "View All", href: "/vulnerabilities" }}
             variant="default"
           />
@@ -290,6 +285,7 @@ const Dashboard: NextPage = () => {
                   hostCount={data.hosts.total}
                   agentCount={data.agents.total}
                   limit={10}
+                  securityOnly
                 />
               ) : (
                 <RecentActivityTimelineSkeleton />

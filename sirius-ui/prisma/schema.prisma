@@ -9,7 +9,7 @@ generator client {
 
 datasource db {
     provider = "sqlite"
-    url      = "file:./dev.db"
+    url      = env("UI_DATABASE_URL")
 }
 
 model User {

@@ -19,6 +19,74 @@ interface RecentActivityTimelineProps {
   agentCount?: number;
   className?: string;
   limit?: number;
+  securityOnly?: boolean;
+}
+
+const INTERNAL_TELEMETRY_SUBCOMPONENTS = new Set([
+  "performance-monitor",
+  "http-middleware",
+  "error-handler",
+  "system-monitor",
+  "health-check",
+  "log-ingestion",
+  "metrics",
+]);
+
+const INTERNAL_TELEMETRY_SERVICES = new Set([
+  "system-monitor",
+  "app-system-monitor",
+  "administrator",
+  "app-administrator",
+]);
+
+/**
+ * Returns true if an event represents operator-facing security/scan activity
+ * rather than raw internal service telemetry (business/performance logs, HTTP
+ * middleware noise, or system-monitor heartbeats).
+ */
+export function isSecurityEvent(event: {
+  title?: string | null;
+  description?: string | null;
+  event_type?: string | null;
+  service?: string | null;
+  subcomponent?: string | null;
+}): boolean {
+  const title = (event.title ?? "").trim().toLowerCase();
+  const description = (event.description ?? "").trim().toLowerCase();
+  const eventType = (event.event_type ?? "").trim().toLowerCase();
+  const service = (event.service ?? "").trim().toLowerCase();
+  const subcomponent = (event.subcomponent ?? "").trim().toLowerCase();
+
+  if (
+    title.startsWith("business event:") ||
+    title.startsWith("performance metric:") ||
+    description.startsWith("business event:") ||
+    description.startsWith("performance metric:")
+  ) {
+    return false;
+  }
+
+  if (subcomponent && INTERNAL_TELEMETRY_SUBCOMPONENTS.has(subcomponent)) {
+    return false;
+  }
+
+  if (
+    eventType.includes("performance") ||
+    eventType.includes("metric") ||
+    eventType.includes("telemetry") ||
+    eventType.includes("health_check") ||
+    eventType.includes("http_request") ||
+    eventType.includes("business_event") ||
+    eventType === "system_log"
+  ) {
+    return false;
+  }
+
+  if (service && INTERNAL_TELEMETRY_SERVICES.has(service)) {
+    return false;
+  }
+
+  return true;
 }
 
 // Map backend event_type to frontend type
@@ -96,17 +164,26 @@ const RecentActivityTimelineComponent: React.FC<
   agentCount = 0,
   className = "",
   limit = 10,
+  securityOnly = true,
 }) => {
-  // Fetch recent events from API
+  // Fetch a larger window when filtering out internal telemetry so real
+  // security/scan events aren't crowded out of the displayed list.
+  const fetchLimit = securityOnly
+    ? Math.min(100, Math.max(limit * 5, 50))
+    : limit;
   const { data: eventsData, isLoading, error } = api.events.getRecentEvents.useQuery({
-    limit,
+    limit: fetchLimit,
   });
 
   // Map backend events to ActivityEvent format
   const events = useMemo(() => {
     if (!eventsData?.events) return [];
 
-    return eventsData.events.map((event) => ({
+    const filtered = securityOnly
+      ? eventsData.events.filter((event) => isSecurityEvent(event))
+      : eventsData.events;
+
+    return filtered.slice(0, limit).map((event) => ({
       id: event.event_id,
       type: mapEventTypeToType(event.event_type),
       title: event.title,
@@ -114,7 +191,7 @@ const RecentActivityTimelineComponent: React.FC<
       timestamp: new Date(event.timestamp),
       severity: mapSeverity(event.severity),
     })) as ActivityEvent[];
-  }, [eventsData]);
+  }, [eventsData, limit, securityOnly]);
 
   // Loading state
   if (isLoading) {

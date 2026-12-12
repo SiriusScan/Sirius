@@ -20,14 +20,15 @@ var scribeModuleIDPattern = regexp.MustCompile("^[a-z0-9][a-z0-9._-]{0,127}$")
 
 // Template represents a scan configuration template
 type Template struct {
-	ID             string          `json:"id"`
-	Name           string          `json:"name"`
-	Description    string          `json:"description"`
-	Type           string          `json:"type"` // "system" or "custom"
-	EnabledScripts []string        `json:"enabled_scripts"`
-	ScanOptions    TemplateOptions `json:"scan_options"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	ID               string                                `json:"id"`
+	Name             string                                `json:"name"`
+	Description      string                                `json:"description"`
+	Type             string                                `json:"type"` // "system" or "custom"
+	EnabledScripts   []string                              `json:"enabled_scripts"`
+	ScribePolicyArgs map[string]map[string]json.RawMessage `json:"scribe_policy_args,omitempty"`
+	ScanOptions      TemplateOptions                       `json:"scan_options"`
+	CreatedAt        time.Time                             `json:"created_at"`
+	UpdatedAt        time.Time                             `json:"updated_at"`
 }
 
 // AgentScanConfig matches sirius-ui scan_options.agent_scan (template scans via connected agents).
@@ -379,6 +380,17 @@ func updateTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error
 		})
 	}
 
+	// Editors that predate the policy field omit it. Keep settings for
+	// still-selected modules. An explicit empty object clears the settings.
+	if template.ScribePolicyArgs == nil && len(existing.ScribePolicyArgs) > 0 {
+		template.ScribePolicyArgs = make(map[string]map[string]json.RawMessage)
+		for id, args := range existing.ScribePolicyArgs {
+			if templateSelectsScribePolicyModule(&template, id) {
+				template.ScribePolicyArgs[id] = args
+			}
+		}
+	}
+
 	// Preserve creation time, update modification time
 	template.CreatedAt = existing.CreatedAt
 	template.UpdatedAt = time.Now()
@@ -503,7 +515,7 @@ func validateTemplate(template *Template) error {
 	if len(template.ScanOptions.ScanTypes) == 0 {
 		return fmt.Errorf("template must have at least one scan type")
 	}
-	return nil
+	return validateTemplateScribePolicyArgs(template)
 }
 
 func addToTemplateList(ctx context.Context, kvStore store.KVStore, id string) error {

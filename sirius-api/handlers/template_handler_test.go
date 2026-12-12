@@ -363,3 +363,51 @@ func TestLegacyTemplateCanBeReadRepairedOrDeleted(t *testing.T) {
 		})
 	}
 }
+
+func TestTemplateScribePolicyArgsRoundTrip(t *testing.T) {
+	state := &templateStoreFixture{values: map[string]string{}}
+	app := newTemplateTestApp(state)
+	const explicit = `{"id":"private-web","name":"Private web","enabled_scripts":["scribe:web-origin-policy"],"scan_options":{"scan_types":["vulnerability"]},"scribe_policy_args":{"web-origin-policy":{"resource_port":8443,"resource_path":"/internal","required":true}}}`
+	var got Template
+	requestTemplate(t, app, http.MethodPost, "/templates/", explicit, http.StatusCreated, nil)
+	requestTemplate(t, app, http.MethodGet, "/templates/private-web", "", http.StatusOK, &got)
+	args := got.ScribePolicyArgs["web-origin-policy"]
+	if string(args["resource_port"]) != "8443" || string(args["resource_path"]) != `"/internal"` || string(args["required"]) != "true" {
+		t.Fatalf("policy arguments lost their JSON types: %v", args)
+	}
+	const legacyEdit = `{"id":"private-web","name":"Renamed","enabled_scripts":["scribe:web-origin-policy"],"scan_options":{"scan_types":["vulnerability"]}}`
+	var renamed Template
+	requestTemplate(t, app, http.MethodPut, "/templates/private-web", legacyEdit, http.StatusOK, &renamed)
+	if !reflect.DeepEqual(renamed.ScribePolicyArgs, got.ScribePolicyArgs) {
+		t.Fatalf("legacy update changed policy settings: %v", renamed.ScribePolicyArgs)
+	}
+
+	for _, body := range []string{
+		strings.Replace(explicit, "scribe:web-origin-policy", "http-title", 1),
+		strings.Replace(explicit, "8443", "null", 1),
+		strings.Replace(explicit, "8443", "1.5", 1),
+		strings.Replace(explicit, "8443", "2147483648", 1),
+		strings.Replace(explicit, "8443", `{"headers":"fixture"}`, 1),
+	} {
+		requestTemplate(t, app, http.MethodPut, "/templates/private-web", body, http.StatusBadRequest, nil)
+	}
+	defaults := strings.Replace(explicit, "scribe:web-origin-policy", "sirius:defaults", 1)
+	requestTemplate(t, app, http.MethodPut, "/templates/private-web", defaults, http.StatusOK, nil)
+	requestTemplate(t, app, http.MethodGet, "/templates/private-web", "", http.StatusOK, &got)
+	if !reflect.DeepEqual(got.EnabledScripts, []string{"sirius:defaults"}) {
+		t.Fatalf("policy args changed selection: %v", got.EnabledScripts)
+	}
+	var cleared Template
+	clear := strings.TrimSuffix(legacyEdit, "}") + `,"scribe_policy_args":{}}`
+	requestTemplate(t, app, http.MethodPut, "/templates/private-web", clear, http.StatusOK, &cleared)
+	if len(cleared.ScribePolicyArgs) != 0 {
+		t.Fatalf("explicit clear kept policy settings: %v", cleared.ScribePolicyArgs)
+	}
+	requestTemplate(t, app, http.MethodPut, "/templates/private-web", explicit, http.StatusOK, nil)
+	var removed Template
+	withoutModule := strings.Replace(legacyEdit, "scribe:web-origin-policy", "http-title", 1)
+	requestTemplate(t, app, http.MethodPut, "/templates/private-web", withoutModule, http.StatusOK, &removed)
+	if len(removed.ScribePolicyArgs) != 0 {
+		t.Fatalf("legacy update kept settings for a deselected module: %v", removed.ScribePolicyArgs)
+	}
+}

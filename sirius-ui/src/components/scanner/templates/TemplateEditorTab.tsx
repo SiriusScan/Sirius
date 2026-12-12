@@ -1,54 +1,83 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  Info,
+  Loader2,
+  Save,
+  ShieldCheck,
+  SlidersHorizontal,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "~/components/lib/ui/badge";
 import { Button } from "~/components/lib/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/lib/ui/dialog";
 import { Input } from "~/components/lib/ui/input";
 import { Label } from "~/components/lib/ui/label";
 import { Textarea } from "~/components/lib/ui/textarea";
-import { Badge } from "~/components/lib/ui/badge";
-import { Checkbox } from "~/components/lib/ui/checkbox";
-import {
-  Save,
-  X,
-  CheckSquare,
-  Square,
-  AlertCircle,
-  Loader2,
-  Search,
-  ChevronDown,
-  ChevronRight,
-  Filter,
-  Settings2,
-  Bot,
-} from "lucide-react";
-import { api } from "~/utils/api";
-import ScriptTable from "../shared/ScriptTable";
-import type { NmapScript } from "../nmap/mockScriptsData";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/lib/ui/select";
+import { cn } from "~/components/lib/utils";
 import { type AgentScanMode } from "~/types/scanTypes";
-import { toast } from "sonner";
+import { api } from "~/utils/api";
 import {
   ALL_NSE_SCRIPTS,
+  buildEnabledScriptRefs,
   canonicalizeScriptId,
   canonicalizeScriptIds,
-  buildEnabledScriptRefs,
   expandWildcardExcluding,
   hasVulnerabilityScanType,
   initialIncludeDefaults,
   isValidScribeModuleId,
   partitionScriptRefs,
 } from "~/utils/nseScriptIds";
-import ScribeModuleSelector from "./ScribeModuleSelector";
+import { nseCheckItems, scribeCheckItems } from "~/utils/profileChecks";
+import { ScribeModuleViewer } from "../nmap/ScribeModuleLibrary";
+import { AgentScanSection } from "./editor/AgentScanSection";
+import { ChecksPicker } from "./editor/ChecksPicker";
+import { EditorSection } from "./editor/EditorSection";
+import {
+  SCAN_PHASES,
+  ScanPipelineSection,
+  orderedPhaseLabels,
+} from "./editor/ScanPipelineSection";
 
 interface TemplateEditorTabProps {
+  /** Profile to edit; omitted when creating a new profile. */
   templateId?: string;
   onClose: () => void;
 }
 
+const DEFAULT_SCAN_TYPES = ["fingerprint", "enumeration", "vulnerability"];
+
+function newProfileId() {
+  return `custom-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+}
+
+function listPreview(ids: string[], max = 4) {
+  const shown = ids.slice(0, max).join(", ");
+  return ids.length > max ? `${shown}, +${ids.length - max} more` : shown;
+}
+
+interface EditorIssue {
+  key: string;
+  tone: "warning" | "info";
+  message: React.ReactNode;
+  action?: { label: string; onClick: () => void };
+}
+
+/**
+ * Scan profile editor. Mount it with a `key` per profile so each profile
+ * starts from fresh state. Built-in (system) profiles are never changed in
+ * place: saving one creates a custom copy.
+ */
 const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
   templateId,
   onClose,
@@ -59,51 +88,49 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
   // separately and saved back as `scribe:<id>`.
   const [selectedScripts, setSelectedScripts] = useState<string[]>([]);
   const [selectedScribeModules, setSelectedScribeModules] = useState<string[]>([]);
-  // "Include Sirius default modules": the reserved `sirius:defaults` entry.
-  // On for a new profile; set from the stored profile when editing.
+  // "Sirius default modules": the reserved `sirius:defaults` entry. On for a
+  // new profile; set from the stored profile when editing.
   const [includeDefaults, setIncludeDefaults] = useState(true);
   const [storedIncludesDefaults, setStoredIncludesDefaults] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [groupByProtocol, setGroupByProtocol] = useState(true);
-  const [filterMode, setFilterMode] = useState<
-    "all" | "selected" | "unselected"
-  >("all");
-  const [collapsedProtocols, setCollapsedProtocols] = useState<Set<string>>(
-    new Set()
-  );
 
-  // Scan options state
-  const [scanTypes, setScanTypes] = useState<string[]>([
-    "fingerprint",
-    "enumeration",
-    "vulnerability",
-  ]);
+  const [scanTypes, setScanTypes] = useState<string[]>(DEFAULT_SCAN_TYPES);
   const [portRange, setPortRange] = useState("");
   const [aggressive, setAggressive] = useState(false);
   const [maxRetries, setMaxRetries] = useState(2);
   const [parallel, setParallel] = useState(true);
   const [excludePorts, setExcludePorts] = useState("");
-  const [scanOptionsExpanded, setScanOptionsExpanded] = useState(false);
 
-  // Agent scan config state
   const [agentScanEnabled, setAgentScanEnabled] = useState(false);
   const [agentScanMode, setAgentScanMode] = useState<AgentScanMode>("comprehensive");
   const [agentScanTimeout, setAgentScanTimeout] = useState(300);
   const [agentScanConcurrency, setAgentScanConcurrency] = useState(5);
-  const [agentScanExpanded, setAgentScanExpanded] = useState(false);
 
+  const [dirty, setDirty] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [inspectingScribeId, setInspectingScribeId] = useState<string | null>(null);
+  const initializedFor = useRef<string | null>(null);
+  // The action bar is portalled to <body>: the app layout's overflow-x
+  // makes its column a scroll container, so position: sticky never pins.
+  const [portalReady, setPortalReady] = useState(false);
+  useEffect(() => setPortalReady(true), []);
+
+  const touch = () => setDirty(true);
   const utils = api.useContext();
 
-  // Fetch existing template if editing
-  const { data: existingTemplate } = api.templates.getTemplate.useQuery(
-    { id: templateId! },
-    { enabled: !!templateId }
+  const {
+    data: existingTemplate,
+    isLoading: templateLoading,
+    error: templateError,
+    refetch: refetchTemplate,
+  } = api.templates.getTemplate.useQuery(
+    { id: templateId ?? "" },
+    // Always load the stored profile fresh: the form is initialized once, so
+    // a cached copy could otherwise be saved over newer changes.
+    { enabled: !!templateId, refetchOnWindowFocus: false, cacheTime: 0, staleTime: 0 }
   );
-
-  // Check if this is a system profile (read-only)
   const isSystemProfile = existingTemplate?.type === "system";
 
-  // Fetch scripts - with proper loading and error handling
   const {
     data: scripts,
     isLoading: scriptsLoading,
@@ -121,18 +148,58 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
   } = api.store.getScribeModules.useQuery(undefined, {
     refetchOnWindowFocus: false,
   });
-  const scribeModules = useMemo(
-    () => scribeCatalog?.modules ?? [],
-    [scribeCatalog]
-  );
+  const scribeModules = useMemo(() => scribeCatalog?.modules ?? [], [scribeCatalog]);
   // The engine understands `sirius:defaults` only when it publishes the
   // Scribe manifest.
   const defaultsSupported = scribeCatalog?.available === true;
 
+  // ── Load the stored profile once ──────────────────────────────────────────
+  useEffect(() => {
+    if (!existingTemplate || initializedFor.current === existingTemplate.id) return;
+    initializedFor.current = existingTemplate.id;
+
+    const isSystem = existingTemplate.type === "system";
+    setName(isSystem ? `${existingTemplate.name} (Copy)` : existingTemplate.name);
+    setDescription(existingTemplate.description ?? "");
+    const refs = partitionScriptRefs(existingTemplate.enabled_scripts);
+    const hasWildcard = refs.nse.some(
+      (ref) => canonicalizeScriptId(ref) === ALL_NSE_SCRIPTS
+    );
+    setSelectedScripts(refs.nse);
+    setSelectedScribeModules(refs.scribe);
+    setStoredIncludesDefaults(refs.includesDefaults);
+    setIncludeDefaults(
+      initialIncludeDefaults({
+        isNew: false,
+        profileType: existingTemplate.type,
+        storedIncludesDefaults: refs.includesDefaults,
+        hasWildcard,
+      })
+    );
+    const opts = existingTemplate.scan_options;
+    if (opts) {
+      setScanTypes(opts.scan_types ?? DEFAULT_SCAN_TYPES);
+      setPortRange(opts.port_range ?? "");
+      setAggressive(opts.aggressive || false);
+      setMaxRetries(opts.max_retries || 2);
+      setParallel(opts.parallel ?? true);
+      setExcludePorts(opts.exclude_ports?.join(", ") ?? "");
+      if (opts.agent_scan) {
+        setAgentScanEnabled(opts.agent_scan.enabled ?? false);
+        setAgentScanMode(opts.agent_scan.mode ?? "comprehensive");
+        setAgentScanTimeout(opts.agent_scan.timeout ?? 300);
+        setAgentScanConcurrency(opts.agent_scan.concurrency ?? 5);
+      }
+    }
+  }, [existingTemplate]);
+
+  // ── NSE selection ─────────────────────────────────────────────────────────
   const availableScripts = useMemo(() => scripts ?? [], [scripts]);
+  const nseItems = useMemo(() => nseCheckItems(availableScripts), [availableScripts]);
+  const scribeItems = useMemo(() => scribeCheckItems(scribeModules), [scribeModules]);
   const availableCanonicalScriptIds = useMemo(
-    () => canonicalizeScriptIds(availableScripts.map((script) => script.id)),
-    [availableScripts]
+    () => nseItems.map((item) => item.id),
+    [nseItems]
   );
   const availableCanonicalIds = useMemo(
     () => new Set(availableCanonicalScriptIds),
@@ -147,86 +214,50 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       new Set(
         hasWildcardSelection
           ? availableCanonicalScriptIds
-          : canonicalizeScriptIds(selectedScripts).filter(
-              (id) => id !== ALL_NSE_SCRIPTS
-            )
+          : canonicalizeScriptIds(selectedScripts).filter((id) => id !== ALL_NSE_SCRIPTS)
       ),
     [availableCanonicalScriptIds, hasWildcardSelection, selectedScripts]
   );
-  const isScriptSelected = (scriptId: string) =>
-    selectedCanonicalIds.has(canonicalizeScriptId(scriptId));
+  const nseCatalogReady = !scriptsLoading && !scriptsError;
 
-  // Initialize form with existing template data
-  useEffect(() => {
-    if (existingTemplate) {
-      setName(existingTemplate.name);
-      setDescription(existingTemplate.description ?? "");
-      const refs = partitionScriptRefs(existingTemplate.enabled_scripts);
-      const hasWildcard = refs.nse.some(
-        (ref) => canonicalizeScriptId(ref) === ALL_NSE_SCRIPTS
-      );
-      setSelectedScripts(refs.nse);
-      setSelectedScribeModules(refs.scribe);
-      setStoredIncludesDefaults(refs.includesDefaults);
-      setIncludeDefaults(
-        initialIncludeDefaults({
-          isNew: false,
-          profileType: existingTemplate.type,
-          storedIncludesDefaults: refs.includesDefaults,
-          hasWildcard,
-        })
-      );
-      // Initialize scan options from existing template
-      const opts = existingTemplate.scan_options;
-      if (opts) {
-        setScanTypes(
-          opts.scan_types ?? ["fingerprint", "enumeration", "vulnerability"]
-        );
-        setPortRange(opts.port_range ?? "");
-        setAggressive(opts.aggressive || false);
-        setMaxRetries(opts.max_retries || 2);
-        setParallel(opts.parallel ?? true);
-        setExcludePorts(opts.exclude_ports?.join(", ") ?? "");
-        // Load agent scan config
-        if (opts.agent_scan) {
-          setAgentScanEnabled(opts.agent_scan.enabled ?? false);
-          setAgentScanMode(opts.agent_scan.mode ?? "comprehensive");
-          setAgentScanTimeout(opts.agent_scan.timeout ?? 300);
-          setAgentScanConcurrency(opts.agent_scan.concurrency ?? 5);
-          if (opts.agent_scan.enabled) setAgentScanExpanded(true);
-        }
-      }
-    }
-  }, [existingTemplate]);
+  // Scripts in the profile that the local catalog doesn't have (yet).
+  const missingScripts = useMemo(
+    () =>
+      canonicalizeScriptIds(selectedScripts).filter(
+        (id) => id !== ALL_NSE_SCRIPTS && !availableCanonicalIds.has(id)
+      ),
+    [availableCanonicalIds, selectedScripts]
+  );
+  const validSelectedCount = hasWildcardSelection
+    ? availableCanonicalScriptIds.length
+    : canonicalizeScriptIds(selectedScripts).filter((id) => availableCanonicalIds.has(id))
+        .length;
 
-  // Check for missing scripts (scripts in profile but not in available list)
-  const missingScripts = useMemo(() => {
-    return canonicalizeScriptIds(selectedScripts).filter(
-      (id) => id !== ALL_NSE_SCRIPTS && !availableCanonicalIds.has(id)
-    );
-  }, [availableCanonicalIds, selectedScripts]);
-
-  // Valid selected scripts (only those that exist)
-  const validSelectedScripts = useMemo(() => {
-    if (hasWildcardSelection) {
-      return availableCanonicalScriptIds;
-    }
-
-    return canonicalizeScriptIds(selectedScripts).filter((id) =>
-      availableCanonicalIds.has(id)
-    );
-  }, [
-    availableCanonicalIds,
-    availableCanonicalScriptIds,
-    hasWildcardSelection,
-    selectedScripts,
-  ]);
-
-  // Check for invalid Scribe module references (malformed ids that the API will reject)
-  const invalidScribeModules = useMemo(
-    () => selectedScribeModules.filter((id) => !isValidScribeModuleId(id)),
+  // ── Scribe selection ──────────────────────────────────────────────────────
+  const explicitScribe = useMemo(
+    () => new Set(selectedScribeModules),
     [selectedScribeModules]
   );
+  const availableScribeIds = useMemo(
+    () => new Set(scribeModules.map((module) => module.id)),
+    [scribeModules]
+  );
+  const scribeCatalogReady = !scribeLoading && !scribeError;
+  const invalidScribeModules = selectedScribeModules.filter(
+    (id) => !isValidScribeModuleId(id)
+  );
+  const missingScribeModules = scribeCatalogReady
+    ? selectedScribeModules.filter(
+        (id) => isValidScribeModuleId(id) && !availableScribeIds.has(id)
+      )
+    : [];
+
+  const vulnerabilityPhaseEnabled = hasVulnerabilityScanType(scanTypes);
+  const defaultsApply =
+    vulnerabilityPhaseEnabled &&
+    (isSystemProfile ||
+      hasWildcardSelection ||
+      (defaultsSupported ? includeDefaults : storedIncludesDefaults));
 
   // What is persisted: keep the `*` wildcard instead of expanding it, so
   // wildcard profiles round-trip and keep running default Scribe modules.
@@ -251,166 +282,130 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       storedIncludesDefaults,
     ]
   );
-
-  const vulnerabilityPhaseEnabled = useMemo(
-    () => hasVulnerabilityScanType(scanTypes),
-    [scanTypes]
-  );
-  const noScriptsForVulnerabilityPhase =
+  const noChecksForVulnerabilityPhase =
     vulnerabilityPhaseEnabled && enabledScriptRefs.length === 0;
 
+  const explicitScribeCount = selectedScribeModules.filter((id) =>
+    availableScribeIds.has(id)
+  ).length;
+  const autoScribeCount = defaultsApply
+    ? scribeModules.filter((m) => m.enabledByDefault && !explicitScribe.has(m.id)).length
+    : 0;
+  const totalChecks = validSelectedCount + explicitScribeCount + autoScribeCount;
+
+  // ── Mutations ─────────────────────────────────────────────────────────────
+  const onSaved = (savedName: string) => {
+    void utils.templates.getTemplates.invalidate();
+    if (templateId) void utils.templates.getTemplate.invalidate({ id: templateId });
+    toast.success(`Saved “${savedName}”`);
+    onClose();
+  };
   const createMutation = api.templates.createTemplate.useMutation({
-    onSuccess: () => {
-      void utils.templates.getTemplates.invalidate();
-      onClose();
-    },
+    onSuccess: (_data, variables) => onSaved(variables.name),
     onError: (error) => {
       toast.error("Failed to create profile", {
         description: error.message || "Could not create this scan profile.",
       });
     },
   });
-
   const updateMutation = api.templates.updateTemplate.useMutation({
-    onSuccess: () => {
-      void utils.templates.getTemplates.invalidate();
-      onClose();
-    },
+    onSuccess: (_data, variables) => onSaved(variables.name ?? name),
     onError: (error) => {
       toast.error("Failed to update profile", {
         description: error.message || "Could not update this scan profile.",
       });
     },
   });
+  const isSaving = createMutation.isLoading || updateMutation.isLoading;
 
-  const handleToggleScript = (scriptId: string) => {
-    const canonicalTarget = canonicalizeScriptId(scriptId);
+  // ── Selection handlers ────────────────────────────────────────────────────
+  const setNseSelected = (ids: string[], selected: boolean) => {
+    const targets = canonicalizeScriptIds(ids).filter((id) => id !== ALL_NSE_SCRIPTS);
+    if (targets.length === 0) return;
+    touch();
+    if (selected) {
+      if (hasWildcardSelection) return;
+      setSelectedScripts((prev) => {
+        const have = new Set(prev.map((id) => canonicalizeScriptId(id)));
+        return [...prev, ...targets.filter((id) => !have.has(id))];
+      });
+      return;
+    }
     if (hasWildcardSelection) {
-      // Unselecting one script from "all scripts" turns the wildcard into
-      // the explicit list of every other available script and preserves
-      // default Scribe modules via sirius:defaults.
-      setSelectedScripts(
-        expandWildcardExcluding(availableCanonicalScriptIds, [canonicalTarget])
-      );
+      // Unticking scripts while "every NSE script" is on turns the wildcard
+      // into the explicit list of every other script, and keeps the default
+      // Scribe modules the wildcard implied via sirius:defaults.
+      setSelectedScripts(expandWildcardExcluding(availableCanonicalScriptIds, targets));
       setIncludeDefaults(true);
       return;
     }
-    setSelectedScripts((prev) => {
-      const alreadySelected = prev.some(
-        (id) => canonicalizeScriptId(id) === canonicalTarget
-      );
-      if (alreadySelected) {
-        return prev.filter((id) => canonicalizeScriptId(id) !== canonicalTarget);
-      }
-      return [...prev, scriptId];
-    });
-  };
-
-  const handleSelectAll = () => {
-    // Select all filtered scripts, not all available scripts
-    const newSelections = filteredScripts.map((s) => canonicalizeScriptId(s.id));
-    setSelectedScripts((prev) => {
-      const next = [...prev];
-      const selectedCanonical = new Set(
-        prev.map((id) => canonicalizeScriptId(id)).filter(Boolean)
-      );
-      newSelections.forEach((id) => {
-        if (id && !selectedCanonical.has(id)) {
-          next.push(id);
-          selectedCanonical.add(id);
-        }
-      });
-      return next;
-    });
-  };
-
-  const handleDeselectAll = () => {
-    setSelectedScripts([]);
-  };
-
-  const handleToggleProtocol = (protocol: string) => {
-    // Use filteredScripts instead of availableScripts to respect current filters
-    const protocolScripts = filteredScripts
-      .filter((s) => s.protocol === protocol)
-      .map((s) => s.id);
-    const protocolCanonicalIds = new Set(
-      protocolScripts.map((id) => canonicalizeScriptId(id)).filter(Boolean)
+    const drop = new Set(targets);
+    setSelectedScripts((prev) =>
+      prev.filter((id) => !drop.has(canonicalizeScriptId(id)))
     );
+  };
 
-    const allSelected =
-      protocolScripts.length > 0 &&
-      protocolScripts.every((id) => isScriptSelected(id));
-
-    if (allSelected) {
-      if (hasWildcardSelection) {
-        // Unselecting a protocol from "all scripts" expands the wildcard
-        // cleanly and preserves default Scribe modules via sirius:defaults.
-        setSelectedScripts(
-          expandWildcardExcluding(availableCanonicalScriptIds, protocolScripts)
-        );
-        setIncludeDefaults(true);
-        return;
-      }
-      setSelectedScripts((prev) =>
-        prev.filter((id) => !protocolCanonicalIds.has(canonicalizeScriptId(id)))
-      );
+  const setAllNseScripts = (on: boolean) => {
+    touch();
+    if (on) {
+      setSelectedScripts([ALL_NSE_SCRIPTS]);
     } else {
-      setSelectedScripts((prev) => {
-        const next = [...prev];
-        const selectedCanonical = new Set(
-          prev.map((id) => canonicalizeScriptId(id)).filter(Boolean)
-        );
-        protocolScripts.forEach((id) => {
-          const canonical = canonicalizeScriptId(id);
-          if (canonical && !selectedCanonical.has(canonical)) {
-            next.push(canonical);
-            selectedCanonical.add(canonical);
-          }
-        });
-        return next;
-      });
+      // Keep the current scripts so the list can be trimmed, but stop adding
+      // new ones; keep the default modules the wildcard implied.
+      setSelectedScripts([...availableCanonicalScriptIds]);
+      setIncludeDefaults(true);
     }
   };
 
-  const toggleProtocolCollapse = (protocol: string) => {
-    setCollapsedProtocols((prev) => {
-      const next = new Set(prev);
-      if (next.has(protocol)) {
-        next.delete(protocol);
-      } else {
-        next.add(protocol);
-      }
-      return next;
+  const setScribeSelected = (ids: string[], selected: boolean) => {
+    if (ids.length === 0) return;
+    touch();
+    if (selected) {
+      setSelectedScribeModules((prev) => {
+        const have = new Set(prev);
+        return [...prev, ...ids.filter((id) => !have.has(id))];
+      });
+    } else {
+      const drop = new Set(ids);
+      setSelectedScribeModules((prev) => prev.filter((id) => !drop.has(id)));
+    }
+  };
+
+  const clearSelections = () => {
+    touch();
+    // References the catalogs don't know are kept; the issue list removes them.
+    setSelectedScripts((prev) =>
+      prev.filter((id) => {
+        const canonical = canonicalizeScriptId(id);
+        return canonical !== ALL_NSE_SCRIPTS && !availableCanonicalIds.has(canonical);
+      })
+    );
+    setSelectedScribeModules((prev) => prev.filter((id) => !availableScribeIds.has(id)));
+  };
+
+  const togglePhase = (phaseId: string) => {
+    touch();
+    setScanTypes((prev) => {
+      if (prev.includes(phaseId)) return prev.filter((t) => t !== phaseId);
+      // Keep known phases in pipeline order; unknown stored types stay last.
+      const order = (t: string) => {
+        const index = SCAN_PHASES.findIndex((phase) => phase.id === t);
+        return index === -1 ? SCAN_PHASES.length : index;
+      };
+      return [...prev, phaseId].sort((a, b) => order(a) - order(b));
     });
   };
 
-  const expandAll = () => setCollapsedProtocols(new Set());
-  const collapseAll = () =>
-    setCollapsedProtocols(new Set(Object.keys(scriptsByProtocol)));
-
-  const validateBeforeSave = (targetName: string): boolean => {
-    if (!targetName.trim()) {
+  // ── Save ──────────────────────────────────────────────────────────────────
+  const validateBeforeSave = (): boolean => {
+    if (!name.trim()) {
+      setNameTouched(true);
       toast.error("Profile name is required");
       return false;
     }
     if (scanTypes.length === 0) {
-      toast.error("At least one scan phase is required");
+      toast.error("Turn on at least one scan phase");
       return false;
-    }
-    if (missingScripts.length > 0) {
-      toast.warning("Profile includes scripts not yet in the local catalog", {
-        description: "Saving anyway; the scanner will run available scripts and warn on missing ones.",
-      });
-    }
-    if (invalidScribeModules.length > 0) {
-      toast.warning("Profile includes non-standard Scribe module references", {
-        description: "Saving anyway; the scanner will warn and skip unrecognized entries.",
-      });
-    }
-    if (noScriptsForVulnerabilityPhase) {
-      toast.warning("No explicit scripts or modules selected for Vulnerability phase", {
-        description: "Saving anyway; the scanner will run service detection (-sV).",
-      });
     }
     if (scribeError) {
       toast.warning("Scribe module catalog could not be loaded", {
@@ -420,939 +415,520 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
     return true;
   };
 
-  const buildProfilePayload = (targetName: string) => ({
-    name: targetName.trim(),
-    description: description.trim(),
-    enabled_scripts: enabledScriptRefs,
-    type: "custom" as const,
-    scan_options: {
-      scan_types: scanTypes,
-      port_range: portRange,
-      aggressive: aggressive,
-      max_retries: maxRetries,
-      parallel: parallel,
-      exclude_ports: excludePorts
-        ? excludePorts
-            .split(",")
-            .map((p) => p.trim())
-            .filter(Boolean)
-        : undefined,
-      agent_scan: agentScanEnabled
-        ? {
-            enabled: true,
-            mode: agentScanMode,
-            agent_ids: [] as string[],
-            timeout: agentScanTimeout,
-            concurrency: agentScanConcurrency,
-          }
-        : undefined,
-    },
-  });
-
   const handleSave = () => {
-    if (!validateBeforeSave(name)) return;
-    const baseData = buildProfilePayload(name);
-
+    if (!validateBeforeSave()) return;
+    const payload = {
+      name: name.trim(),
+      description: description.trim(),
+      enabled_scripts: enabledScriptRefs,
+      type: "custom" as const,
+      scan_options: {
+        scan_types: scanTypes,
+        port_range: portRange,
+        aggressive,
+        max_retries: maxRetries,
+        parallel,
+        exclude_ports: excludePorts
+          ? excludePorts
+              .split(",")
+              .map((p) => p.trim())
+              .filter(Boolean)
+          : undefined,
+        agent_scan: agentScanEnabled
+          ? {
+              enabled: true,
+              mode: agentScanMode,
+              agent_ids: [] as string[],
+              timeout: agentScanTimeout,
+              concurrency: agentScanConcurrency,
+            }
+          : undefined,
+      },
+    };
     if (templateId && !isSystemProfile) {
-      // Update existing custom profile
-      updateMutation.mutate({ id: templateId, ...baseData });
+      updateMutation.mutate({ id: templateId, ...payload });
     } else {
-      // Create new profile (either new or copy of system profile)
-      const newId = `custom-${Date.now()}-${Math.random()
-        .toString(36)
-        .substr(2, 9)}`;
-      createMutation.mutate({ id: newId, ...baseData });
+      // New profile, or a copy of a built-in profile.
+      createMutation.mutate({ id: newProfileId(), ...payload });
     }
   };
 
-  const handleSaveAsCopy = () => {
-    const baseName = (existingTemplate?.name ?? name).trim();
-    const copyName = baseName ? `${baseName} (Copy)` : "";
-    if (!validateBeforeSave(copyName)) return;
-
-    const newId = `custom-${Date.now()}-${Math.random()
-      .toString(36)
-      .substr(2, 9)}`;
-    createMutation.mutate({ id: newId, ...buildProfilePayload(copyName) });
+  const requestClose = () => {
+    if (dirty && !isSaving) setDiscardOpen(true);
+    else onClose();
   };
 
-  const isLoading = createMutation.isLoading || updateMutation.isLoading;
-
-  // Filter and search scripts
-  const filteredScripts = useMemo(() => {
-    let filtered = availableScripts;
-
-    // Apply search
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (script) =>
-          script.name.toLowerCase().includes(query) ||
-          script.description.toLowerCase().includes(query) ||
-          script.tags.some((tag) => tag.toLowerCase().includes(query)) ||
-          script.author.toLowerCase().includes(query)
-      );
-    }
-
-    // Apply filter mode
-    if (filterMode === "selected") {
-      filtered = filtered.filter((script) =>
-        selectedCanonicalIds.has(canonicalizeScriptId(script.id))
-      );
-    } else if (filterMode === "unselected") {
-      filtered = filtered.filter(
-        (script) => !selectedCanonicalIds.has(canonicalizeScriptId(script.id))
-      );
-    }
-
-    return filtered;
-  }, [availableScripts, searchQuery, filterMode, selectedCanonicalIds]);
-
-  // Group scripts by protocol
-  const scriptsByProtocol = useMemo(() => {
-    const grouped: Record<string, NmapScript[]> = {};
-    filteredScripts.forEach((script) => {
-      const protocol = script.protocol || "other";
-      if (!grouped[protocol]) {
-        grouped[protocol] = [];
-      }
-      grouped[protocol]!.push(script);
+  // ── Issues shown above the checks ─────────────────────────────────────────
+  const issues: EditorIssue[] = [];
+  if (!vulnerabilityPhaseEnabled) {
+    issues.push({
+      key: "vuln-off",
+      tone: "info",
+      message:
+        "The Vulnerability phase is off, so none of these checks run. Your selections are kept.",
+      action: { label: "Turn on Vulnerability", onClick: () => togglePhase("vulnerability") },
     });
-    return grouped;
-  }, [filteredScripts]);
+  } else if (noChecksForVulnerabilityPhase) {
+    issues.push({
+      key: "no-checks",
+      tone: "warning",
+      message:
+        "No checks selected. The Vulnerability phase will only run service detection (-sV).",
+    });
+  }
+  if (nseCatalogReady && availableScripts.length > 0 && missingScripts.length > 0) {
+    issues.push({
+      key: "missing-nse",
+      tone: "warning",
+      message: (
+        <>
+          {missingScripts.length === 1
+            ? "1 NSE script in this profile isn't"
+            : `${missingScripts.length} NSE scripts in this profile aren't`}{" "}
+          in the catalog: <code className="text-yellow-100">{listPreview(missingScripts)}</code>.
+          The scanner skips missing scripts with a warning.
+        </>
+      ),
+      action: {
+        label: "Remove",
+        onClick: () => {
+          touch();
+          setSelectedScripts((prev) =>
+            prev.filter((id) => {
+              const canonical = canonicalizeScriptId(id);
+              return canonical === ALL_NSE_SCRIPTS || availableCanonicalIds.has(canonical);
+            })
+          );
+        },
+      },
+    });
+  }
+  if (missingScribeModules.length > 0) {
+    issues.push({
+      key: "missing-scribe",
+      tone: "warning",
+      message: (
+        <>
+          {missingScribeModules.length === 1
+            ? "1 Scribe module isn't"
+            : `${missingScribeModules.length} Scribe modules aren't`}{" "}
+          in the current module manifest:{" "}
+          <code className="text-yellow-100">{listPreview(missingScribeModules)}</code>. They
+          stay in the profile and run once published.
+        </>
+      ),
+      action: {
+        label: "Remove",
+        onClick: () => setScribeSelected(missingScribeModules, false),
+      },
+    });
+  }
+  if (invalidScribeModules.length > 0) {
+    issues.push({
+      key: "invalid-scribe",
+      tone: "warning",
+      message: (
+        <>
+          {invalidScribeModules.length === 1
+            ? "1 Scribe reference isn't"
+            : `${invalidScribeModules.length} Scribe references aren't`}{" "}
+          a valid module id:{" "}
+          <code className="text-yellow-100">{listPreview(invalidScribeModules)}</code>. The
+          scanner skips them with a warning.
+        </>
+      ),
+      action: {
+        label: "Remove",
+        onClick: () => setScribeSelected(invalidScribeModules, false),
+      },
+    });
+  }
+
+  const defaultsRule = defaultsSupported
+    ? {
+        checked: isSystemProfile || hasWildcardSelection ? vulnerabilityPhaseEnabled : includeDefaults,
+        onChange: (checked: boolean) => {
+          touch();
+          setIncludeDefaults(checked);
+        },
+        lockedReason: isSystemProfile
+          ? vulnerabilityPhaseEnabled
+            ? "Built-in profiles always include them, and so do copies."
+            : "They only run when the Vulnerability phase is on."
+          : hasWildcardSelection
+          ? vulnerabilityPhaseEnabled
+            ? "Always included while every NSE script is on."
+            : "Included with every NSE script once the Vulnerability phase is on."
+          : undefined,
+      }
+    : undefined;
+
+  const pipelineLabels = orderedPhaseLabels(scanTypes);
+  const inspectingModule =
+    scribeModules.find((module) => module.id === inspectingScribeId) ?? null;
+
+  const heading = !templateId
+    ? "New scan profile"
+    : existingTemplate?.name ?? "Scan profile";
+  const nameInvalid = nameTouched && !name.trim();
+  const saveLabel = isSaving
+    ? "Saving…"
+    : isSystemProfile
+    ? "Save as new profile"
+    : templateId
+    ? "Save changes"
+    : "Create profile";
+
+  // ── Render ────────────────────────────────────────────────────────────────
+  const loadingTemplate = !!templateId && templateLoading;
+  const templateMissing = !!templateId && !templateLoading && (!!templateError || !existingTemplate);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h4 className="text-md font-medium text-white">
-            {templateId ? "Edit Profile" : "Create New Profile"}
-          </h4>
-          {isSystemProfile && (
-            <p className="mt-1 text-xs text-yellow-400">
-              System profiles are read-only. Create a copy to customize.
-            </p>
-          )}
-        </div>
+    <div className="space-y-5 pb-24">
+      {/* Header */}
+      <div className="space-y-3">
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          onClick={onClose}
-          className="border-gray-600 text-white hover:bg-gray-700"
+          onClick={requestClose}
+          className="-ml-2 h-7 px-2 text-xs text-gray-400 hover:bg-gray-800 hover:text-white"
         >
-          <X className="h-4 w-4" />
+          <ArrowLeft className="mr-1 h-3.5 w-3.5" />
+          All profiles
         </Button>
-      </div>
-
-      {/* Template Info */}
-      <div className="space-y-4 rounded-md border border-gray-700 bg-gray-800/20 p-4">
-        <div>
-          <Label htmlFor="templateName" className="text-gray-400">
-            Profile Name
-          </Label>
-          <Input
-            id="templateName"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g., Web Application Security Scan"
-            disabled={isSystemProfile}
-            className="mt-1 border-gray-600 bg-gray-800/50 text-white disabled:opacity-60"
-          />
+        <div className="flex flex-wrap items-center gap-3">
+          <h3 className="text-xl font-semibold text-white">{heading}</h3>
+          {templateId && existingTemplate && (
+            <Badge
+              className={cn(
+                "text-xs",
+                isSystemProfile
+                  ? "bg-blue-600/20 text-blue-200"
+                  : "bg-gray-700/60 text-gray-300"
+              )}
+            >
+              {isSystemProfile ? "Built-in" : "Custom"}
+            </Badge>
+          )}
         </div>
-        <div>
-          <Label htmlFor="templateDescription" className="text-gray-400">
-            Description
-          </Label>
-          <Textarea
-            id="templateDescription"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Describe what this profile is for..."
-            disabled={isSystemProfile}
-            className="mt-1 border-gray-600 bg-gray-800/50 text-white disabled:opacity-60"
-            rows={3}
-          />
-        </div>
-      </div>
-
-      {/* Scan Options - Collapsible */}
-      <div className="rounded-md border border-gray-700 bg-gray-800/20">
-        <div
-          className="flex cursor-pointer items-center justify-between p-4 transition-colors hover:bg-gray-700/30"
-          onClick={() => setScanOptionsExpanded(!scanOptionsExpanded)}
-        >
-          <div className="flex items-center gap-2">
-            {scanOptionsExpanded ? (
-              <ChevronDown className="h-4 w-4 text-gray-400" />
-            ) : (
-              <ChevronRight className="h-4 w-4 text-gray-400" />
-            )}
-            <Settings2 className="h-4 w-4 text-violet-400" />
-            <span className="font-medium text-white">Scan Options</span>
-            <span className="text-xs text-gray-500">
-              {scanTypes.length} phases, {portRange || "auto"} ports
+        {isSystemProfile && (
+          <div className="flex items-start gap-2 rounded-md border border-blue-500/25 bg-blue-500/5 px-3 py-2 text-sm text-blue-200">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Built-in profiles can&apos;t be changed. Adjust anything below and
+              save it as a new custom profile; the original stays as it is.
             </span>
           </div>
-          <span className="text-xs text-gray-500">
-            Click to {scanOptionsExpanded ? "collapse" : "expand"}
-          </span>
-        </div>
-
-        {scanOptionsExpanded && (
-          <div className="space-y-6 border-t border-gray-700 p-4">
-            {/* Scan Phases */}
-            <div>
-              <Label className="mb-3 block text-gray-400">Scan Phases</Label>
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  {
-                    id: "fingerprint",
-                    label: "Fingerprint",
-                    desc: "Host liveness & OS detection",
-                  },
-                  {
-                    id: "enumeration",
-                    label: "Enumeration",
-                    desc: "Port discovery via Naabu",
-                  },
-                  {
-                    id: "discovery",
-                    label: "Discovery",
-                    desc: "Broader port discovery",
-                  },
-                  {
-                    id: "vulnerability",
-                    label: "Vulnerability",
-                    desc: "NSE script scanning",
-                  },
-                ].map((phase) => (
-                  <div
-                    key={phase.id}
-                    className="flex items-start gap-2 rounded-md border border-gray-700 bg-gray-800/30 p-3"
-                  >
-                    <Checkbox
-                      id={`phase-${phase.id}`}
-                      checked={scanTypes.includes(phase.id)}
-                      disabled={isSystemProfile}
-                      onCheckedChange={(checked) => {
-                        if (checked) {
-                          setScanTypes((prev) => [...prev, phase.id]);
-                        } else {
-                          setScanTypes((prev) =>
-                            prev.filter((t) => t !== phase.id)
-                          );
-                        }
-                      }}
-                    />
-                    <div>
-                      <Label
-                        htmlFor={`phase-${phase.id}`}
-                        className="cursor-pointer text-sm text-white"
-                      >
-                        {phase.label}
-                      </Label>
-                      <p className="text-xs text-gray-500">{phase.desc}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {scanTypes.length === 0 && (
-                <p className="mt-2 text-xs text-red-400">
-                  At least one scan phase is required
-                </p>
-              )}
-            </div>
-
-            {/* Port Configuration */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="portRange" className="text-gray-400">
-                  Port Range
-                </Label>
-                <Input
-                  id="portRange"
-                  value={portRange}
-                  onChange={(e) => setPortRange(e.target.value)}
-                  placeholder="e.g., 22,80,443 or 1-1000"
-                  disabled={isSystemProfile}
-                  className="mt-1 border-gray-600 bg-gray-800/50 text-white disabled:opacity-60"
-                />
-                <p className="mt-1 text-xs text-gray-500">
-                  Leave empty to use discovered ports (recommended)
-                </p>
-              </div>
-              <div>
-                <Label htmlFor="excludePorts" className="text-gray-400">
-                  Exclude Ports
-                </Label>
-                <Input
-                  id="excludePorts"
-                  value={excludePorts}
-                  onChange={(e) => setExcludePorts(e.target.value)}
-                  placeholder="e.g., 22,3389"
-                  disabled={isSystemProfile}
-                  className="mt-1 border-gray-600 bg-gray-800/50 text-white disabled:opacity-60"
-                />
-                <p className="mt-1 text-xs text-gray-500">
-                  Comma-separated ports to skip
-                </p>
-              </div>
-            </div>
-
-            {/* Scan Behavior */}
-            <div className="grid grid-cols-3 gap-4">
-              <div className="flex items-center gap-3 rounded-md border border-gray-700 bg-gray-800/30 p-3">
-                <Checkbox
-                  id="aggressive"
-                  checked={aggressive}
-                  disabled={isSystemProfile}
-                  onCheckedChange={(checked) => setAggressive(!!checked)}
-                />
-                <div>
-                  <Label
-                    htmlFor="aggressive"
-                    className="cursor-pointer text-sm text-white"
-                  >
-                    Aggressive Mode
-                  </Label>
-                  <p className="text-xs text-gray-500">Faster but noisier</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3 rounded-md border border-gray-700 bg-gray-800/30 p-3">
-                <Checkbox
-                  id="parallel"
-                  checked={parallel}
-                  disabled={isSystemProfile}
-                  onCheckedChange={(checked) => setParallel(!!checked)}
-                />
-                <div>
-                  <Label
-                    htmlFor="parallel"
-                    className="cursor-pointer text-sm text-white"
-                  >
-                    Parallel Execution
-                  </Label>
-                  <p className="text-xs text-gray-500">
-                    Run scripts in parallel
-                  </p>
-                </div>
-              </div>
-              <div>
-                <Label htmlFor="maxRetries" className="text-gray-400">
-                  Max Retries
-                </Label>
-                <Input
-                  id="maxRetries"
-                  type="number"
-                  min={1}
-                  max={5}
-                  value={maxRetries}
-                  onChange={(e) =>
-                    setMaxRetries(
-                      Math.max(1, Math.min(5, parseInt(e.target.value) || 2))
-                    )
-                  }
-                  disabled={isSystemProfile}
-                  className="mt-1 border-gray-600 bg-gray-800/50 text-white disabled:opacity-60"
-                />
-              </div>
-            </div>
-          </div>
         )}
       </div>
 
-      {/* Agent Scan Configuration - Collapsible */}
-      <div className="rounded-md border border-gray-700 bg-gray-800/20">
-        <div
-          className="flex cursor-pointer items-center justify-between p-4 transition-colors hover:bg-gray-700/30"
-          onClick={() => setAgentScanExpanded(!agentScanExpanded)}
-        >
-          <div className="flex items-center gap-2">
-            {agentScanExpanded ? (
-              <ChevronDown className="h-4 w-4 text-gray-400" />
-            ) : (
-              <ChevronRight className="h-4 w-4 text-gray-400" />
-            )}
-            <Bot className="h-4 w-4 text-cyan-400" />
-            <span className="font-medium text-white">Agent Scan</span>
-            {agentScanEnabled ? (
-              <Badge className="bg-cyan-600/20 text-cyan-300">Enabled</Badge>
-            ) : (
-              <span className="text-xs text-gray-500">Disabled</span>
-            )}
-          </div>
-          <span className="text-xs text-gray-500">
-            Click to {agentScanExpanded ? "collapse" : "expand"}
+      {loadingTemplate ? (
+        <div className="flex items-center justify-center gap-3 rounded-lg border border-gray-700/70 bg-gray-900/40 p-12 text-sm text-gray-400">
+          <Loader2 className="h-5 w-5 animate-spin text-violet-400" />
+          Loading profile…
+        </div>
+      ) : templateMissing ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-300">
+          <AlertCircle className="h-5 w-5 shrink-0" />
+          <span className="flex-1">
+            {templateError
+              ? "Couldn't load this profile."
+              : "This profile no longer exists."}
           </span>
-        </div>
-
-        {agentScanExpanded && (
-          <div className="space-y-6 border-t border-gray-700 p-4">
-            {/* Enable Toggle */}
-            <div className="flex items-center gap-3 rounded-md border border-gray-700 bg-gray-800/30 p-3">
-              <Checkbox
-                id="agentScanEnabled"
-                checked={agentScanEnabled}
-                disabled={isSystemProfile}
-                onCheckedChange={(checked) => setAgentScanEnabled(!!checked)}
-              />
-              <div>
-                <Label
-                  htmlFor="agentScanEnabled"
-                  className="cursor-pointer text-sm text-white"
-                >
-                  Include Agent Scan
-                </Label>
-                <p className="text-xs text-gray-500">
-                  Run agent-based vulnerability scans alongside network scans
-                </p>
-              </div>
-            </div>
-
-            {agentScanEnabled && (
-              <>
-                {/* Scan Mode */}
-                <div>
-                  <Label className="text-gray-400">Scan Mode</Label>
-                  <Select
-                    value={agentScanMode}
-                    onValueChange={(v) => setAgentScanMode(v as AgentScanMode)}
-                    disabled={isSystemProfile}
-                  >
-                    <SelectTrigger className="mt-1 border-gray-600 bg-gray-800/50 text-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="border-gray-600 bg-gray-900 text-white">
-                      <SelectItem value="comprehensive">
-                        Comprehensive (Templates + Scripts)
-                      </SelectItem>
-                      <SelectItem value="templates-only">
-                        Templates Only
-                      </SelectItem>
-                      <SelectItem value="scripts-only">
-                        Scripts Only
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <p className="mt-1 text-xs text-gray-500">
-                    Determines which agent scan modules to execute
-                  </p>
-                </div>
-
-                {/* Timeout and Concurrency */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <Label htmlFor="agentTimeout" className="text-gray-400">
-                      Timeout (seconds)
-                    </Label>
-                    <Input
-                      id="agentTimeout"
-                      type="number"
-                      min={30}
-                      max={3600}
-                      value={agentScanTimeout}
-                      onChange={(e) =>
-                        setAgentScanTimeout(
-                          Math.max(30, Math.min(3600, parseInt(e.target.value) || 300))
-                        )
-                      }
-                      disabled={isSystemProfile}
-                      className="mt-1 border-gray-600 bg-gray-800/50 text-white disabled:opacity-60"
-                    />
-                    <p className="mt-1 text-xs text-gray-500">
-                      Max time per agent (30-3600s)
-                    </p>
-                  </div>
-                  <div>
-                    <Label htmlFor="agentConcurrency" className="text-gray-400">
-                      Concurrency
-                    </Label>
-                    <Input
-                      id="agentConcurrency"
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={agentScanConcurrency}
-                      onChange={(e) =>
-                        setAgentScanConcurrency(
-                          Math.max(1, Math.min(20, parseInt(e.target.value) || 5))
-                        )
-                      }
-                      disabled={isSystemProfile}
-                      className="mt-1 border-gray-600 bg-gray-800/50 text-white disabled:opacity-60"
-                    />
-                    <p className="mt-1 text-xs text-gray-500">
-                      Parallel template workers per agent (1-20)
-                    </p>
-                  </div>
-                </div>
-
-                {/* Info notice */}
-                <div className="rounded-md border border-cyan-500/20 bg-cyan-500/5 p-3">
-                  <p className="text-xs text-cyan-300">
-                    Agent scans target all connected agents by default. You can
-                    select specific agents when starting a scan from the Scan Controls.
-                  </p>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Script Selection */}
-      {scriptsLoading ? (
-        <div className="flex items-center justify-center rounded-md border border-gray-700 bg-gray-800/20 p-12">
-          <div className="flex flex-col items-center gap-3">
-            <Loader2 className="h-8 w-8 animate-spin text-violet-400" />
-            <p className="text-sm text-gray-400">Loading NSE scripts...</p>
-          </div>
-        </div>
-      ) : scriptsError ? (
-        <div className="rounded-md border border-red-500/30 bg-red-500/5 p-4">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-red-400" />
-            <div>
-              <h5 className="font-medium text-red-300">
-                Failed to Load Scripts
-              </h5>
-              <p className="mt-1 text-sm text-red-400">
-                Unable to fetch NSE scripts from the backend. Please ensure the
-                sirius-valkey service is running and scripts are initialized.
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void utils.store.getNseScripts.invalidate()}
-                className="mt-3 border-red-500/30 text-red-300 hover:bg-red-500/10"
-              >
-                Retry
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : availableScripts.length === 0 ? (
-        <div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-6 text-center">
-          <AlertCircle className="mx-auto mb-3 h-8 w-8 text-yellow-400" />
-          <h5 className="mb-2 font-medium text-yellow-300">
-            No NSE Scripts Available
-          </h5>
-          <p className="text-sm text-yellow-400">
-            No NSE scripts found in the database. Initialize scripts using the
-            scanner to populate them.
-          </p>
+          {templateError && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void refetchTemplate()}
+              className="border-red-500/40 text-red-200 hover:bg-red-500/10"
+            >
+              Retry
+            </Button>
+          )}
         </div>
       ) : (
-        <div className="space-y-4">
-          {/* Missing scripts warning */}
-          {missingScripts.length > 0 && (
-            <div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-3">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="h-5 w-5 text-yellow-400" />
-                <div>
-                  <p className="text-sm font-medium text-yellow-300">
-                    {missingScripts.length} Selected Scripts Not Found
+        <>
+          <EditorSection
+            id="profile-details"
+            icon={<SlidersHorizontal className="h-4 w-4 text-violet-400" />}
+            title="Details"
+          >
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <Label htmlFor="templateName" className="text-xs text-gray-400">
+                  Name
+                </Label>
+                <Input
+                  id="templateName"
+                  value={name}
+                  onChange={(e) => {
+                    touch();
+                    setName(e.target.value);
+                  }}
+                  onBlur={() => setNameTouched(true)}
+                  aria-invalid={nameInvalid}
+                  aria-describedby={nameInvalid ? "templateName-error" : undefined}
+                  placeholder="e.g. Web application sweep"
+                  className={cn(
+                    "mt-1 border-gray-600 bg-gray-800/50 text-white placeholder:text-gray-500",
+                    nameInvalid && "border-red-500/70"
+                  )}
+                />
+                {nameInvalid && (
+                  <p id="templateName-error" className="mt-1 text-xs text-red-400">
+                    A name is required.
                   </p>
-                  <p className="text-xs text-yellow-400">
-                    This profile references {missingScripts.length} script
-                    {missingScripts.length !== 1 ? "s" : ""} that{" "}
-                    {missingScripts.length !== 1 ? "are" : "is"} not in the
-                    current NSE script database.
-                    {missingScripts.length <= 5 && (
-                      <span className="ml-1">
-                        ({missingScripts.join(", ")})
-                      </span>
+                )}
+              </div>
+              <div>
+                <Label htmlFor="templateDescription" className="text-xs text-gray-400">
+                  Description <span className="text-gray-600">(optional)</span>
+                </Label>
+                <Textarea
+                  id="templateDescription"
+                  value={description}
+                  onChange={(e) => {
+                    touch();
+                    setDescription(e.target.value);
+                  }}
+                  placeholder="What is this profile for?"
+                  rows={2}
+                  className="mt-1 min-h-[40px] border-gray-600 bg-gray-800/50 text-white placeholder:text-gray-500"
+                />
+              </div>
+            </div>
+          </EditorSection>
+
+          <ScanPipelineSection
+            scanTypes={scanTypes}
+            onTogglePhase={togglePhase}
+            portRange={portRange}
+            onPortRangeChange={(value) => {
+              touch();
+              setPortRange(value);
+            }}
+            excludePorts={excludePorts}
+            onExcludePortsChange={(value) => {
+              touch();
+              setExcludePorts(value);
+            }}
+            maxRetries={maxRetries}
+            onMaxRetriesChange={(value) => {
+              touch();
+              setMaxRetries(value);
+            }}
+            aggressive={aggressive}
+            onAggressiveChange={(value) => {
+              touch();
+              setAggressive(value);
+            }}
+            parallel={parallel}
+            onParallelChange={(value) => {
+              touch();
+              setParallel(value);
+            }}
+          />
+
+          <EditorSection
+            id="profile-checks"
+            icon={<ShieldCheck className="h-4 w-4 text-violet-400" />}
+            title="Checks"
+            description="NSE scripts and Scribe modules that run in the Vulnerability phase."
+            aside={
+              <span
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums",
+                  vulnerabilityPhaseEnabled
+                    ? "bg-violet-500/15 text-violet-200"
+                    : "bg-gray-800 text-gray-500"
+                )}
+              >
+                {totalChecks} {totalChecks === 1 ? "check" : "checks"}
+                {!vulnerabilityPhaseEnabled && " · not running"}
+              </span>
+            }
+            bodyClassName="space-y-4"
+          >
+            {issues.length > 0 && (
+              <ul className="space-y-2">
+                {issues.map((issue) => (
+                  <li
+                    key={issue.key}
+                    className={cn(
+                      "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-3 py-2 text-sm",
+                      issue.tone === "warning"
+                        ? "border-yellow-500/30 bg-yellow-500/5 text-yellow-200"
+                        : "border-blue-500/25 bg-blue-500/5 text-blue-200"
                     )}
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      // Remove missing scripts from selection
-                      setSelectedScripts(validSelectedScripts);
-                    }}
-                    className="mt-2 border-yellow-500/30 text-yellow-300 hover:bg-yellow-500/10"
                   >
-                    Remove Missing Scripts
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Header with counts and actions */}
-          <div className="flex items-center justify-between">
-            <div>
-              <h5 className="text-sm font-medium text-white">
-                NSE Scripts ({validSelectedScripts.length} of{" "}
-                {availableScripts.length} selected)
-                {missingScripts.length > 0 && (
-                  <span className="ml-2 text-xs text-yellow-400">
-                    + {missingScripts.length} missing
-                  </span>
-                )}
-              </h5>
-              <p className="text-xs text-gray-400">
-                {filteredScripts.length < availableScripts.length && (
-                  <span className="text-violet-400">
-                    Showing {filteredScripts.length} matching scripts
-                  </span>
-                )}
-                {filteredScripts.length === availableScripts.length && (
-                  <span>
-                    Choose which NSE scripts to include in this profile
-                  </span>
-                )}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleSelectAll}
-                className="border-gray-600 hover:bg-gray-700"
-              >
-                <CheckSquare className="mr-1 h-3 w-3" />
-                Select All
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleDeselectAll}
-                className="border-gray-600 hover:bg-gray-700"
-              >
-                <Square className="mr-1 h-3 w-3" />
-                Clear
-              </Button>
-            </div>
-          </div>
-
-          {/* Search and Filter Bar */}
-          <div className="flex gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-              <Input
-                placeholder="Search scripts by name, description, tags, or author..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="border-gray-600 bg-gray-800/50 pl-10 text-white placeholder:text-gray-500"
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button
-                variant={filterMode === "all" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setFilterMode("all")}
-              >
-                All
-              </Button>
-              <Button
-                variant={filterMode === "selected" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setFilterMode("selected")}
-              >
-                <Filter className="mr-1 h-3 w-3" />
-                Selected ({validSelectedScripts.length})
-                {missingScripts.length > 0 && (
-                  <span className="ml-1 text-xs opacity-60">
-                    +{missingScripts.length}
-                  </span>
-                )}
-              </Button>
-              <Button
-                variant={filterMode === "unselected" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setFilterMode("unselected")}
-              >
-                Unselected
-              </Button>
-            </div>
-          </div>
-
-          {/* Group by protocol checkbox + expand/collapse */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="groupByProtocol"
-                checked={groupByProtocol}
-                onCheckedChange={(checked) => setGroupByProtocol(!!checked)}
-              />
-              <Label
-                htmlFor="groupByProtocol"
-                className="text-sm text-gray-400"
-              >
-                Group by protocol
-              </Label>
-            </div>
-            {groupByProtocol && Object.keys(scriptsByProtocol).length > 0 && (
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={expandAll}
-                  className="h-7 text-xs text-gray-400 hover:text-white"
-                >
-                  Expand All
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={collapseAll}
-                  className="h-7 text-xs text-gray-400 hover:text-white"
-                >
-                  Collapse All
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {groupByProtocol ? (
-            <div className="space-y-3">
-              {Object.entries(scriptsByProtocol).length === 0 ? (
-                <div className="rounded-md border border-gray-700 bg-gray-800/20 p-8 text-center">
-                  <p className="text-sm text-gray-400">
-                    No scripts match your current filters
-                  </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setFilterMode("all");
-                    }}
-                    className="mt-3 border-gray-600 hover:bg-gray-700"
-                  >
-                    Clear Filters
-                  </Button>
-                </div>
-              ) : (
-                Object.entries(scriptsByProtocol).map(
-                  ([protocol, protocolScripts]) => {
-                    const allSelected = protocolScripts.every((s) =>
-                      isScriptSelected(s.id)
-                    );
-                    const someSelected = protocolScripts.some((s) =>
-                      isScriptSelected(s.id)
-                    );
-                    const selectedCount = protocolScripts.filter((s) =>
-                      isScriptSelected(s.id)
-                    ).length;
-                    const isCollapsed = collapsedProtocols.has(protocol);
-
-                    return (
-                      <div
-                        key={protocol}
-                        className="rounded-md border border-gray-700 bg-gray-800/20"
-                      >
-                        {/* Protocol Header - Collapsible */}
-                        <div
-                          className="flex cursor-pointer items-center gap-3 border-b border-gray-700 p-3 transition-colors hover:bg-gray-700/30"
-                          onClick={() => toggleProtocolCollapse(protocol)}
-                        >
-                          {isCollapsed ? (
-                            <ChevronRight className="h-4 w-4 text-gray-400" />
-                          ) : (
-                            <ChevronDown className="h-4 w-4 text-gray-400" />
-                          )}
-                          <Checkbox
-                            checked={allSelected}
-                            onCheckedChange={() =>
-                              handleToggleProtocol(protocol)
-                            }
-                            onClick={(e) => e.stopPropagation()}
-                            className={
-                              someSelected && !allSelected ? "opacity-50" : ""
-                            }
-                          />
-                          <Badge
-                            variant="outline"
-                            className="bg-violet-800/20 text-violet-200"
-                          >
-                            {protocol}
-                          </Badge>
-                          <span className="text-sm text-gray-400">
-                            {protocolScripts.length}{" "}
-                            {protocolScripts.length === 1
-                              ? "script"
-                              : "scripts"}
-                          </span>
-                          {selectedCount > 0 && (
-                            <Badge className="bg-green-600/20 text-green-300">
-                              {selectedCount} selected
-                            </Badge>
-                          )}
-                          <div className="flex-1" /> {/* Spacer */}
-                          <span className="text-xs text-gray-500">
-                            Click to {isCollapsed ? "expand" : "collapse"}
-                          </span>
-                        </div>
-
-                        {/* Protocol Scripts - Collapsible */}
-                        {!isCollapsed && (
-                          <div className="p-2">
-                            <ScriptTable
-                              scripts={protocolScripts}
-                              showCheckboxes={true}
-                              selectedScripts={Array.from(selectedCanonicalIds)}
-                              onToggleScript={handleToggleScript}
-                            />
-                          </div>
+                    {issue.tone === "warning" ? (
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-400" />
+                    ) : (
+                      <Info className="h-4 w-4 shrink-0" />
+                    )}
+                    <span className="min-w-0 flex-1">{issue.message}</span>
+                    {issue.action && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={issue.action.onClick}
+                        className={cn(
+                          "h-7 text-xs",
+                          issue.tone === "warning"
+                            ? "border-yellow-500/40 text-yellow-100 hover:bg-yellow-500/10"
+                            : "border-blue-500/40 text-blue-100 hover:bg-blue-500/10"
                         )}
-                      </div>
-                    );
-                  }
-                )
-              )}
-            </div>
-          ) : (
-            <ScriptTable
-              scripts={filteredScripts}
-              showCheckboxes={true}
-              selectedScripts={Array.from(selectedCanonicalIds)}
-              onToggleScript={handleToggleScript}
+                      >
+                        {issue.action.label}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <ChecksPicker
+              nseItems={nseItems}
+              scribeItems={scribeItems}
+              nseCatalog={{
+                loading: scriptsLoading,
+                error: !!scriptsError,
+                onRetry: () => void utils.store.getNseScripts.invalidate(),
+              }}
+              scribeCatalog={{
+                loading: scribeLoading,
+                error: !!scribeError,
+                onRetry: () => void refetchScribeModules(),
+              }}
+              isNseChecked={(id) => selectedCanonicalIds.has(id)}
+              allNseScripts={hasWildcardSelection}
+              onAllNseScriptsChange={setAllNseScripts}
+              allNseScriptsDisabled={!nseCatalogReady}
+              onSetNse={setNseSelected}
+              explicitScribe={explicitScribe}
+              defaultsApply={defaultsApply}
+              onSetScribe={setScribeSelected}
+              defaultsRule={defaultsRule}
+              onClearAll={clearSelections}
+              onInspectScribe={setInspectingScribeId}
             />
-          )}
-        </div>
+          </EditorSection>
+
+          <AgentScanSection
+            enabled={agentScanEnabled}
+            onEnabledChange={(value) => {
+              touch();
+              setAgentScanEnabled(value);
+            }}
+            mode={agentScanMode}
+            onModeChange={(value) => {
+              touch();
+              setAgentScanMode(value);
+            }}
+            timeout={agentScanTimeout}
+            onTimeoutChange={(value) => {
+              touch();
+              setAgentScanTimeout(value);
+            }}
+            concurrency={agentScanConcurrency}
+            onConcurrencyChange={(value) => {
+              touch();
+              setAgentScanConcurrency(value);
+            }}
+          />
+        </>
       )}
 
-      {/* Scribe module selection */}
-      {scribeError ? (
-        <div className="rounded-md border border-red-500/30 bg-red-500/5 p-4">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-red-400" />
-            <div>
-              <h5 className="font-medium text-red-300">
-                Failed to Load Scribe Modules
-              </h5>
-              <p className="mt-1 text-sm text-yellow-300">
-                Unable to read Scribe module status from ValKey. You can still save
-                this profile and existing selections will be preserved.
+      {/* Action bar, pinned to the bottom of the viewport (right of the sidebar) */}
+      {portalReady &&
+        createPortal(
+      <div
+        role="region"
+        aria-label="Save profile"
+        className="fixed bottom-0 left-20 right-0 z-40 flex flex-wrap items-center justify-between gap-3 border-t border-gray-700/70 bg-gray-900/95 px-6 py-3 shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur"
+      >
+        <div className="min-w-0 flex-1 text-xs text-gray-400">
+          {!loadingTemplate && !templateMissing && (
+            <>
+              <p className="truncate">
+                {pipelineLabels.length > 0 ? pipelineLabels.join(" → ") : "No phases"}
+                {vulnerabilityPhaseEnabled && (
+                  <span className="text-gray-300">
+                    {" · "}
+                    {totalChecks} {totalChecks === 1 ? "check" : "checks"}
+                  </span>
+                )}
+                {agentScanEnabled && <span className="text-cyan-300"> · agent scan</span>}
               </p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void refetchScribeModules()}
-                className="mt-3 border-red-500/30 text-red-300 hover:bg-red-500/10"
-              >
-                Retry
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <ScribeModuleSelector
-          modules={scribeModules}
-          selectedIds={selectedScribeModules}
-          onChange={setSelectedScribeModules}
-          defaultsApply={
-            vulnerabilityPhaseEnabled &&
-            (isSystemProfile ||
-              hasWildcardSelection ||
-              (defaultsSupported ? includeDefaults : storedIncludesDefaults))
-          }
-          inactiveReason={
-            !vulnerabilityPhaseEnabled
-              ? "The Vulnerability scan phase is disabled, so Scribe modules (including Sirius defaults) will not run with this profile. Stored selections are preserved."
-              : undefined
-          }
-          isLoading={scribeLoading}
-          defaultsToggle={
-            defaultsSupported
-              ? {
-                  checked: isSystemProfile
-                    ? vulnerabilityPhaseEnabled
-                    : hasWildcardSelection
-                    ? vulnerabilityPhaseEnabled
-                    : includeDefaults,
-                  onChange: setIncludeDefaults,
-                  lockedReason: isSystemProfile
-                    ? vulnerabilityPhaseEnabled
-                      ? "Built-in profiles always include Sirius default modules. A copy of this profile includes them too."
-                      : "This built-in profile does not include the Vulnerability scan phase, so default Scribe modules do not run."
-                    : hasWildcardSelection
-                    ? vulnerabilityPhaseEnabled
-                      ? "This profile runs all NSE scripts (*), which always includes Sirius default modules."
-                      : "This profile stores the wildcard (*), but default Scribe modules only run when the Vulnerability scan phase is enabled."
-                    : undefined,
-                }
-              : undefined
-          }
-        />
-      )}
-
-      {/* Sticky Save Bar */}
-      <div className="sticky bottom-0 z-10 flex justify-between gap-2 border-t border-gray-700 bg-gray-900/95 p-4 backdrop-blur-sm">
-        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-400">
-          {validSelectedScripts.length > 0 && (
-            <span>
-              {validSelectedScripts.length} script
-              {validSelectedScripts.length !== 1 ? "s" : ""} selected
-            </span>
-          )}
-          {selectedScribeModules.length > 0 && (
-            <span>
-              {selectedScribeModules.length} Scribe module
-              {selectedScribeModules.length !== 1 ? "s" : ""} selected
-            </span>
-          )}
-          {missingScripts.length > 0 && (
-            <span className="text-yellow-400">
-              + {missingScripts.length} missing
-            </span>
-          )}
-          {invalidScribeModules.length > 0 && (
-            <span className="text-yellow-400">
-              {invalidScribeModules.length} non-standard Scribe ref
-              {invalidScribeModules.length !== 1 ? "s" : ""} (warning)
-            </span>
-          )}
-          {noScriptsForVulnerabilityPhase && (
-            <span className="text-yellow-400">
-              No scripts/modules selected — Vulnerability phase will run service
-              detection (-sV)
-            </span>
+              {dirty && (
+                <p className="mt-0.5 flex items-center gap-1.5 text-amber-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden />
+                  Unsaved changes
+                </p>
+              )}
+            </>
           )}
         </div>
         <div className="flex gap-2">
           <Button
             variant="outline"
-            onClick={onClose}
+            onClick={requestClose}
+            disabled={isSaving}
             className="border-gray-600 text-white hover:bg-gray-700"
-            disabled={isLoading}
           >
             Cancel
           </Button>
-          {isSystemProfile ? (
-            <Button
-              onClick={handleSaveAsCopy}
-              disabled={
-                !(existingTemplate?.name ?? name).trim() ||
-                scanTypes.length === 0 ||
-                isLoading
-              }
-            >
-              <Save className="mr-2 h-4 w-4" />
-              Save as Copy
-            </Button>
-          ) : (
+          {!templateMissing && (
             <Button
               onClick={handleSave}
-              disabled={
-                !name.trim() ||
-                scanTypes.length === 0 ||
-                isLoading
-              }
+              disabled={loadingTemplate || !name.trim() || scanTypes.length === 0 || isSaving}
             >
-              <Save className="mr-2 h-4 w-4" />
-              {isLoading
-                ? "Saving..."
-                : templateId
-                ? "Update Profile"
-                : "Create Profile"}
+              {isSaving ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="mr-2 h-4 w-4" />
+              )}
+              {saveLabel}
             </Button>
           )}
         </div>
-      </div>
+      </div>,
+          document.body
+        )}
+
+      <Dialog open={discardOpen} onOpenChange={setDiscardOpen}>
+        <DialogContent className="bg-gray-800 text-white">
+          <DialogHeader>
+            <DialogTitle>Discard unsaved changes?</DialogTitle>
+            <DialogDescription className="text-gray-400">
+              Your edits to this profile will be lost.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDiscardOpen(false)}
+              className="border-gray-600 text-white hover:bg-gray-700"
+            >
+              Keep editing
+            </Button>
+            <Button
+              onClick={() => {
+                setDiscardOpen(false);
+                onClose();
+              }}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              Discard
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ScribeModuleViewer
+        module={inspectingModule}
+        onClose={() => setInspectingScribeId(null)}
+      />
     </div>
   );
 };

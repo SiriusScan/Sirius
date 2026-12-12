@@ -1,10 +1,4 @@
-import React, { useState, useEffect } from "react";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "~/components/lib/ui/tabs";
+import React, { useState } from "react";
 import { Button } from "~/components/lib/ui/button";
 import { RefreshCw, AlertCircle, CheckCircle } from "lucide-react";
 import { api } from "~/utils/api";
@@ -12,10 +6,8 @@ import TemplateListTab from "../templates/TemplateListTab";
 import TemplateEditorTab from "../templates/TemplateEditorTab";
 
 const ProfileManager: React.FC = () => {
-  const [activeTab, setActiveTab] = useState("list");
-  const [editingProfileId, setEditingProfileId] = useState<
-    string | undefined
-  >();
+  // null: showing the list; "new" or a profile id: showing the editor.
+  const [editing, setEditing] = useState<string | null>(null);
 
   const utils = api.useContext();
 
@@ -28,7 +20,7 @@ const ProfileManager: React.FC = () => {
     onSuccess: (result) => {
       console.log("Scripts initialized:", result);
       // Invalidate NSE scripts query to refetch
-      utils.store.getNseScripts.invalidate();
+      void utils.store.getNseScripts.invalidate();
     },
   });
 
@@ -46,20 +38,9 @@ const ProfileManager: React.FC = () => {
     }
   }, [scripts, scriptsLoading, initializeScripts]);
 
-  const handleEditProfile = (profileId: string) => {
-    setEditingProfileId(profileId);
-    setActiveTab("editor");
-  };
-
-  const handleCreateNew = () => {
-    setEditingProfileId(undefined);
-    setActiveTab("editor");
-  };
-
-  const handleEditorClose = () => {
-    setEditingProfileId(undefined);
-    setActiveTab("list");
-  };
+  const handleEditProfile = (profileId: string) => setEditing(profileId);
+  const handleCreateNew = () => setEditing("new");
+  const handleEditorClose = () => setEditing(null);
 
   const handleInitializeScripts = () => {
     initializeScripts.mutate();
@@ -67,16 +48,10 @@ const ProfileManager: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="mb-4 flex items-start justify-between">
-        <div>
-          <h3 className="text-lg font-medium text-white">Profile Management</h3>
-          <p className="text-sm text-gray-400">
-            Create and manage scan profiles with NSE scripts and Scribe modules.
-          </p>
-        </div>
-        {/* Only show manual initialize button if scripts failed to load or user explicitly wants to reload */}
-        {(scripts?.length === 0 || initializeScripts.isError) &&
-          !initializeScripts.isLoading && (
+      {/* Only show manual initialize button if scripts failed to load or user explicitly wants to reload */}
+      {(scripts?.length === 0 || initializeScripts.isError) &&
+        !initializeScripts.isLoading && (
+          <div className="flex justify-end">
             <Button
               onClick={handleInitializeScripts}
               disabled={initializeScripts.isLoading}
@@ -93,8 +68,8 @@ const ProfileManager: React.FC = () => {
                 ? "Loading Scripts..."
                 : "Initialize NSE Scripts"}
             </Button>
-          )}
-      </div>
+          </div>
+        )}
 
       {/* Initialization Status */}
       {initializeScripts.isSuccess &&
@@ -157,26 +132,15 @@ const ProfileManager: React.FC = () => {
         </div>
       )}
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="bg-gray-800/50">
-          <TabsTrigger value="list">Profiles</TabsTrigger>
-          <TabsTrigger value="editor">Editor</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="list" className="space-y-4">
-          <TemplateListTab
-            onEdit={handleEditProfile}
-            onCreateNew={handleCreateNew}
-          />
-        </TabsContent>
-
-        <TabsContent value="editor" className="space-y-4">
-          <TemplateEditorTab
-            templateId={editingProfileId}
-            onClose={handleEditorClose}
-          />
-        </TabsContent>
-      </Tabs>
+      {editing === null ? (
+        <TemplateListTab onEdit={handleEditProfile} onCreateNew={handleCreateNew} />
+      ) : (
+        <TemplateEditorTab
+          key={editing}
+          templateId={editing === "new" ? undefined : editing}
+          onClose={handleEditorClose}
+        />
+      )}
     </div>
   );
 };

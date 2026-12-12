@@ -12,7 +12,6 @@ import { isCveId } from "./vulnerabilityIds";
 export const SCRIBE_MANIFEST_KEY = "scribe:manifest";
 export const SCRIBE_MODULE_KEY_PREFIX = "scribe:module:";
 export const SCRIBE_SOURCE = "scribe";
-export const PATCH_REVIEW_TAG = "patch-review";
 
 export const SCRIBE_SEVERITIES = [
   "info",
@@ -219,7 +218,6 @@ export interface ScribeFindingDetails {
   moduleId?: string;
   moduleSha256?: string;
   verdict?: string;
-  needsReview: boolean;
   relatedCve?: string;
   relatedCveUrl?: string;
   data: { key: string; value: string }[];
@@ -386,17 +384,12 @@ export function readScribeFindingDetails(
     readString(metadata.engine).toLowerCase() === SCRIBE_SOURCE;
   if (!isScribe) return undefined;
 
-  const tags = [
-    ...readStringList(finding?.tags),
-    ...readStringList(metadata.tags),
-  ].map((tag) => tag.toLowerCase());
   const relatedCve = readString(metadata.related_cve) || undefined;
 
   return {
     moduleId: readString(metadata.module_id) || undefined,
     moduleSha256: readString(metadata.module_sha256) || undefined,
     verdict: readString(metadata.verdict) || undefined,
-    needsReview: metadata.review === true || tags.includes(PATCH_REVIEW_TAG),
     relatedCve,
     relatedCveUrl: cveRecordUrl(relatedCve),
     data: scribeDataEntries(metadata.data),

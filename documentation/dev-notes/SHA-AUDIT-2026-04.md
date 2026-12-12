@@ -329,6 +329,18 @@ with 45 published Scribe modules and the changes from `#83` and `#85` preserved.
 The engine's `GO_API_COMMIT_SHA` and `sirius-api` remain on `go-api v0.0.38`
 at `18f26a4cacb098975791be91d13f2a88eca546b1`.
 
+### December 12 follow-up for the Scribe catalog
+
+The engine advances `sirius-scripts` (`SIRIUS_NSE_COMMIT_SHA`) from
+`6a8958ec2deab83b0b6209e4a54e6e26f527af5a` to `d282a5e8c92c41b8fcce27eb036746a4bf342a9c`
+after [sirius-scripts #88](https://github.com/SiriusScan/sirius-scripts/pull/88).
+This catalog-only update adds a close-delimited TRACE empty-body guard
+(`[TRACE-parser]` regression suite: 62/62) and renames a local variable in
+`http-container-release` (45/45 dual-CLI checks; 12/12 byte-identical recompositions).
+Upstream verification against the unchanged `app-scanner` pin
+`8ee6ea1635e80778688eb9fdce7c65388874e06a` passed `TestPublishedCoreCatalog`
+with `-race` (45/45) and 7/7 live hex loopbacks. SDK pins remain unchanged.
+
 ## Risk register
 
 - `**app-scanner` sed → source rewrite (Phase 2)** is the highest-risk

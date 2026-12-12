@@ -42,10 +42,10 @@
       "go_api_commit": "18f26a4cacb098975791be91d13f2a88eca546b1"
     },
     "app-scanner": {
-      "go_api_version": "v0.0.36",
-      "go_api_commit": "fe05fc09c64655246352e924c8858cc4e1e9da35",
-      "pingpp_version": "v0.0.0-20261125012228-a6e4289ccaf4",
-      "source_commit": "68fbaa435b2b99af8f52883793819b952f48002f"
+      "go_api_version": "v0.0.39",
+      "go_api_commit": "7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60",
+      "pingpp_version": "v0.0.0-20261212013259-dfde490ccca2",
+      "source_commit": "8ee6ea1635e80778688eb9fdce7c65388874e06a"
     },
     "app-agent": {
       "go_api_version": "v0.0.24",
@@ -57,11 +57,11 @@
     "APP_SYSTEM_MONITOR_COMMIT_SHA": "abbeea729b909a239a376806f5b3541bc3b585bc",
     "APP_ADMINISTRATOR_COMMIT_SHA": "b156de9ebfa79f74c776187ac29f1016e5397a80",
     "GO_API_COMMIT_SHA": "18f26a4cacb098975791be91d13f2a88eca546b1",
-    "APP_SCANNER_COMMIT_SHA": "68fbaa435b2b99af8f52883793819b952f48002f",
+    "APP_SCANNER_COMMIT_SHA": "8ee6ea1635e80778688eb9fdce7c65388874e06a",
     "APP_TERMINAL_COMMIT_SHA": "55d76dc405e6c2d49ae39222705d5fa24a4343c0",
-    "SIRIUS_NSE_COMMIT_SHA": "b4a6590d9c6c8ba0b9ca2f55bf2550f52c4a162c",
+    "SIRIUS_NSE_COMMIT_SHA": "6a8958ec2deab83b0b6209e4a54e6e26f527af5a",
     "APP_AGENT_COMMIT_SHA": "34d8dee3abb733f9b9b291867c13d2bbe12a6a90",
-    "PINGPP_COMMIT_SHA": "a6e4289ccaf46421257f418d3f4a8b30c76d863b"
+    "PINGPP_COMMIT_SHA": "dfde490ccca213f4a351894f0b227a075517bc7a"
   },
   "images": {
     "sirius-ui": {

@@ -314,6 +314,21 @@ inventory submissions as part of the network scan state. The deployment
 retains the scanner's Go SDK v0.0.36 and pingpp module locks. Core projects the
 summary in the scanner dashboard, exports and REST status.
 
+### December 11 follow-up for the Wave 2 scanner and Scribe modules
+
+The engine advances `app-scanner` from `68fbaa435b2b99af8f52883793819b952f48002f`
+to `8ee6ea1635e80778688eb9fdce7c65388874e06a`. The scanner embeds
+`github.com/SiriusScan/scribe v1.143.0` with 32 registered capabilities and zero
+`SIRIUS-REVIEW` paths. Its module locks select `go-api v0.0.39` at
+`7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60` and
+`pingpp v0.0.0-20261212013259-dfde490ccca2` at `dfde490ccca213f4a351894f0b227a075517bc7a`.
+
+The engine also advances `sirius-scripts` (`SIRIUS_NSE_COMMIT_SHA`) from
+`b4a6590d9c6c8ba0b9ca2f55bf2550f52c4a162c` to `6a8958ec2deab83b0b6209e4a54e6e26f527af5a`,
+with 45 published Scribe modules and the changes from `#83` and `#85` preserved.
+The engine's `GO_API_COMMIT_SHA` and `sirius-api` remain on `go-api v0.0.38`
+at `18f26a4cacb098975791be91d13f2a88eca546b1`.
+
 ## Risk register
 
 - `**app-scanner` sed → source rewrite (Phase 2)** is the highest-risk

@@ -561,9 +561,9 @@ jobs:
           # See documentation/dev/architecture/README.engine-component-pinning.md.
           build-args: |
             GO_API_COMMIT_SHA=${{ env.GO_API_COMMIT_SHA || '18f26a4cacb098975791be91d13f2a88eca546b1' }}
-            APP_SCANNER_COMMIT_SHA=${{ env.APP_SCANNER_COMMIT_SHA || '68fbaa435b2b99af8f52883793819b952f48002f' }}
+            APP_SCANNER_COMMIT_SHA=${{ env.APP_SCANNER_COMMIT_SHA || '8ee6ea1635e80778688eb9fdce7c65388874e06a' }}
             APP_TERMINAL_COMMIT_SHA=${{ env.APP_TERMINAL_COMMIT_SHA || '55d76dc405e6c2d49ae39222705d5fa24a4343c0' }}
-            SIRIUS_NSE_COMMIT_SHA=${{ env.SIRIUS_NSE_COMMIT_SHA || 'b4a6590d9c6c8ba0b9ca2f55bf2550f52c4a162c' }}
+            SIRIUS_NSE_COMMIT_SHA=${{ env.SIRIUS_NSE_COMMIT_SHA || '6a8958ec2deab83b0b6209e4a54e6e26f527af5a' }}
             APP_AGENT_COMMIT_SHA=${{ env.APP_AGENT_COMMIT_SHA || '34d8dee3abb733f9b9b291867c13d2bbe12a6a90' }}
             APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'abbeea729b909a239a376806f5b3541bc3b585bc' }}
             APP_ADMINISTRATOR_COMMIT_SHA=${{ env.APP_ADMINISTRATOR_COMMIT_SHA || 'b156de9ebfa79f74c776187ac29f1016e5397a80' }}

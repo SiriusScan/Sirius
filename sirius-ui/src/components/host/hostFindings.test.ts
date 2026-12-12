@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeHostFindings, observedTimestamp } from "./hostFindings";
+import { normalizeHostFindings, observedTimestamp, readEndpoint } from "./hostFindings";
 import type { VulnerabilityWithSource } from "./types";
 
 const earlier = "2026-11-14T17:00:00Z";
@@ -201,4 +201,77 @@ void test("attaches Scribe details to scribe snapshots and keeps informational c
   });
   const plain = findings.find((f) => f.cve === "FIXTURE-2");
   assert.equal(plain?.observations[0]?.snapshot?.scribe, undefined);
+});
+
+void test("keeps one observation per source endpoint for the same VID", () => {
+  const cert = (port: number, evidence: string, fields: Partial<VulnerabilityWithSource> = {}) =>
+    row({
+      VID: "SCRIBE-TLS-CERT-FIXTURE",
+      source: "scribe",
+      port,
+      endpoint_protocol: "tcp",
+      endpoint_port: port,
+      finding: { title: "Certificate", metadata: { evidence, engine: "scribe" } },
+      ...fields,
+    });
+  const findings = normalizeHostFindings(
+    [
+      cert(443, "443 old"),
+      cert(8443, "8443 evidence"),
+      // A rescan of 443 is the same endpoint: the newest snapshot wins.
+      cert(443, "443 rescan", { last_seen: later }),
+      // Other host-level and legacy rows of the same VID stay separate.
+      row({ VID: "SCRIBE-TLS-CERT-FIXTURE", source: "scribe", endpoint_protocol: "", endpoint_port: 0 }),
+      row({ VID: "SCRIBE-TLS-CERT-FIXTURE", source: "nmap", port: 443 }),
+    ],
+    "192.0.2.1",
+  );
+  assert.equal(findings.length, 1);
+  const [finding] = findings;
+  assert.ok(finding);
+  assert.deepEqual(finding.sources, ["scribe", "nmap"]);
+  assert.deepEqual(
+    finding.observations.map(({ key, source, endpoint, port, snapshot }) => ({
+      key,
+      source,
+      endpoint: endpoint?.label,
+      port,
+      evidence: snapshot?.evidence[0]?.text,
+    })),
+    [
+      { key: "source:scribe|tcp/443", source: "scribe", endpoint: "tcp/443", port: 443, evidence: "443 rescan" },
+      { key: "source:nmap|host", source: "nmap", endpoint: undefined, port: 443, evidence: undefined },
+      { key: "source:scribe|host", source: "scribe", endpoint: undefined, port: undefined, evidence: undefined },
+      { key: "source:scribe|tcp/8443", source: "scribe", endpoint: "tcp/8443", port: 8443, evidence: "8443 evidence" },
+    ],
+  );
+  assert.equal(new Set(finding.observations.map(({ key }) => key)).size, finding.observations.length);
+});
+
+void test("older APIs without endpoint fields keep one observation per source", () => {
+  const [finding] = normalizeHostFindings([
+    row({ source: "scribe", port: 443 }),
+    row({ source: "scribe", port: 8443, last_seen: later }),
+  ]);
+  assert.ok(finding);
+  assert.equal(finding.observations.length, 1);
+  assert.equal(finding.observations[0]?.port, 8443);
+  assert.equal(finding.observations[0]?.endpoint, undefined);
+});
+
+void test("reads only valid endpoints and never guesses a protocol", () => {
+  assert.deepEqual(readEndpoint({ endpoint_protocol: " UDP ", endpoint_port: 161 }), {
+    protocol: "udp",
+    port: 161,
+    label: "udp/161",
+  });
+  assert.deepEqual(readEndpoint({ endpoint_protocol: "", endpoint_port: 443 }), {
+    protocol: undefined,
+    port: 443,
+    label: "port 443",
+  });
+  assert.equal(readEndpoint({ endpoint_protocol: "quic", endpoint_port: 443 })?.label, "port 443");
+  for (const endpoint_port of [0, -1, 65536, 1.5, Number.NaN, undefined]) {
+    assert.equal(readEndpoint({ endpoint_protocol: "tcp", endpoint_port }), undefined);
+  }
 });

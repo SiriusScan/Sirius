@@ -2,6 +2,7 @@ import { riskScoreToSeverity } from "~/utils/riskScoreCalculator";
 import { readScribeFindingDetails } from "~/utils/scribeModules";
 import type {
   DeduplicatedVulnerability,
+  HostFindingEndpoint,
   HostFindingObservation,
   HostFindingSnapshot,
   SeverityLevel,
@@ -42,8 +43,29 @@ function newestFirst(
   return (
     compareNewest(a.lastSeen, b.lastSeen) ||
     compareNewest(a.firstSeen, b.firstSeen) ||
-    (a.source ?? "").localeCompare(b.source ?? "")
+    (a.source ?? "").localeCompare(b.source ?? "") ||
+    (a.endpoint?.port ?? 0) - (b.endpoint?.port ?? 0) ||
+    (a.endpoint?.protocol ?? "").localeCompare(b.endpoint?.protocol ?? "")
   );
+}
+
+const endpointProtocols = new Set(["tcp", "udp", "sctp"]);
+
+/**
+ * Reads the endpoint that keys an observation within its source. Only the
+ * explicit endpoint fields count: older APIs without them return one row per
+ * source, so the legacy display `port` must not split observations.
+ */
+export function readEndpoint(
+  row: Pick<VulnerabilityWithSource, "endpoint_port" | "endpoint_protocol">,
+): HostFindingEndpoint | undefined {
+  const port = row.endpoint_port;
+  if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
+    return undefined;
+  }
+  const raw = row.endpoint_protocol?.trim().toLowerCase();
+  const protocol = raw && endpointProtocols.has(raw) ? raw : undefined;
+  return { protocol, port, label: protocol ? `${protocol}/${port}` : `port ${port}` };
 }
 
 function readText(value: unknown): string | undefined {
@@ -120,7 +142,9 @@ export function normalizeHostFindings(
     if (!id) continue;
 
     const source = row.source?.trim() || undefined;
-    const key = source ? `source:${source}` : `unattributed:${index}`;
+    const endpoint = readEndpoint(row);
+    const endpointKey = endpoint ? `${endpoint.protocol ?? ""}/${endpoint.port}` : "host";
+    const key = source ? `source:${source}|${endpointKey}` : `unattributed:${index}`;
     const { confidence, port } = row;
     const evidence: HostFindingObservation = {
       key,
@@ -133,6 +157,7 @@ export function normalizeHostFindings(
         Number.isFinite(confidence) && confidence >= 0 && confidence <= 1
           ? confidence
           : undefined,
+      ...(endpoint ? { endpoint } : {}),
       port:
         typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535
           ? port
@@ -142,17 +167,17 @@ export function normalizeHostFindings(
       snapshot: readSnapshot(row.finding, source),
     };
 
-    const bySource = findings.get(id) ?? new Map<string, Observation>();
-    const existing = bySource.get(key);
+    const byObservation = findings.get(id) ?? new Map<string, Observation>();
+    const existing = byObservation.get(key);
     if (!existing || newestFirst(evidence, existing.evidence) < 0) {
-      bySource.set(key, { evidence, row });
+      byObservation.set(key, { evidence, row });
     }
-    findings.set(id, bySource);
+    findings.set(id, byObservation);
   }
 
   const normalized: DeduplicatedVulnerability[] = [];
-  for (const [cve, bySource] of findings) {
-    const ordered = Array.from(bySource.values()).sort((a, b) =>
+  for (const [cve, byObservation] of findings) {
+    const ordered = Array.from(byObservation.values()).sort((a, b) =>
       newestFirst(a.evidence, b.evidence),
     );
     const latest = ordered[0]?.row;
@@ -168,7 +193,10 @@ export function normalizeHostFindings(
       references: [],
       affectedHosts: ip ? [ip] : [],
       riskScore,
-      sources: observations.flatMap(({ source }) => (source ? [source] : [])),
+      // One badge per source, even when it reported several endpoints.
+      sources: Array.from(
+        new Set(observations.flatMap(({ source }) => (source ? [source] : []))),
+      ),
       observations,
     });
   }

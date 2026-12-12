@@ -4,23 +4,23 @@ import test from "node:test";
 import { mapVulnerabilitySummaryToTableData } from "./scanDataMapping";
 import { vulnerabilityLookupSegment } from "./vulnerabilityIds";
 
-void test("mapVulnerabilitySummaryToTableData preserves SIRIUS-REVIEW id over descriptive title", () => {
+void test("mapVulnerabilitySummaryToTableData preserves non-CVE advisory id over descriptive title", () => {
   const row = mapVulnerabilitySummaryToTableData({
-    id: "SIRIUS-REVIEW-CVE-2099-0001",
+    id: "SCRIBE-EXAMPLE-EXPOSURE",
     severity: "info",
-    title: "Example Framework Exposure: patch review candidate",
-    description: "Review framework stack version for exposure remediation.",
+    title: "Example Framework Exposure",
+    description: "Review framework configuration.",
     risk_score: 0,
     scan_source: "network",
     host_id: "192.0.2.10",
   });
 
-  assert.equal(row.cve, "SIRIUS-REVIEW-CVE-2099-0001");
+  assert.equal(row.cve, "SCRIBE-EXAMPLE-EXPOSURE");
   assert.equal(row.cvss, 0);
   assert.equal(row.severity, "info");
   assert.equal(
     vulnerabilityLookupSegment(row.cve),
-    "SIRIUS-REVIEW-CVE-2099-0001",
+    "SCRIBE-EXAMPLE-EXPOSURE",
   );
 });
 

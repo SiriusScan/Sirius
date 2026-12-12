@@ -268,8 +268,7 @@ void test("readScribeFindingDetails only applies to scribe findings", () => {
       engine: "scribe",
       module_id: "alpha-check",
       module_sha256: "abc123",
-      verdict: "unknown",
-      review: true,
+      verdict: "vulnerable",
       related_cve: "CVE-2099-0001",
       data: { banner: "fixture" },
     },
@@ -277,26 +276,19 @@ void test("readScribeFindingDetails only applies to scribe findings", () => {
   assert.deepEqual(details, {
     moduleId: "alpha-check",
     moduleSha256: "abc123",
-    verdict: "unknown",
-    needsReview: true,
+    verdict: "vulnerable",
     relatedCve: "CVE-2099-0001",
     relatedCveUrl: "https://www.cve.org/CVERecord?id=CVE-2099-0001",
     data: [{ key: "banner", value: "fixture" }],
   });
 });
 
-void test("readScribeFindingDetails detects review from tags and engine metadata", () => {
-  const fromTag = readScribeFindingDetails("network-scan", {
+void test("readScribeFindingDetails detects scribe engine from metadata when source differs", () => {
+  const fromEngine = readScribeFindingDetails("network-scan", {
     metadata: { engine: "scribe", verdict: "vulnerable" },
-    tags: ["patch-review"],
   });
-  assert.equal(fromTag?.needsReview, true);
-  assert.equal(fromTag?.relatedCveUrl, undefined);
-
-  const notReview = readScribeFindingDetails("scribe", {
-    metadata: { review: "true", tags: ["other"] },
-  });
-  assert.equal(notReview?.needsReview, false);
+  assert.equal(fromEngine?.verdict, "vulnerable");
+  assert.equal(fromEngine?.relatedCveUrl, undefined);
 });
 
 void test("parseScribeModuleEntry accepts finite numbers and strings for min_api_version", () => {

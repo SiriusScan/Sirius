@@ -1,20 +1,29 @@
 name: Sirius CI/CD Pipeline
 
-# Canonical CI pipeline. Handles all builds, tests, and canary dispatch.
+# Canonical CI pipeline. Handles all builds, tests, atomic multi-arch publishing,
+# immutable build inventory snapshots, and canary dispatch.
 # Composition seam changes require a complete release image inventory.
-# deploy.yml is now deployment-only (workflow_dispatch) and does not build images.
+# deploy.yml is deployment-only (workflow_dispatch) and does not build images.
 #
-# Multi-arch strategy: each container is built per-platform (amd64 native,
-# arm64 via QEMU) on GitHub-hosted runners. After both arch builds succeed,
-# arch-specific tags are merged into a single multi-arch manifest.
+# Multi-arch strategy:
+#   - amd64 builds natively on [sirius-build, x64-fast] for non-PR events and
+#     on ubuntu-latest for pull_request (never running fork PRs on self-hosted).
+#   - arm64 builds natively on ubuntu-24.04-arm (no QEMU emulation).
+#   - Build jobs push ONLY staging tags (sha-<commit>-<arch> or pr-<N>-amd64).
+#   - Integration tests run against the exact staging images using the real
+#     installer + docker-compose.yaml (sirius-migrate, SIRIUS_SCHEMA_MODE=verify,
+#     TLS, and freshly built infra images).
+#   - A single atomic publish-manifests job creates multi-arch manifests ONLY
+#     after every build, unit test, integration test, and core-manifest test passes.
 
 on:
   push:
-    branches: [main, sirius-demo, release/1.2.x]
+    branches: [main, sirius-demo, release/1.2.x, "release/*"]
   pull_request:
     branches: [main]
   repository_dispatch:
     types: [submodule-update]
+  workflow_dispatch:
 
 # Serialize image-producing events per ref while taking a `latest` snapshot.
 # Informational dispatches have their own slots so they cannot replace a pending build.
@@ -32,7 +41,7 @@ concurrency:
         )
       ) && format('-notification-{0}', github.run_id) || ''
     }}
-  cancel-in-progress: ${{ (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/1.2.x') || github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/1.2.x' && !startsWith(github.ref, 'refs/heads/release/')) || github.event_name == 'pull_request' }}
 
 env:
   REGISTRY: ghcr.io
@@ -40,7 +49,10 @@ env:
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────────────
-  # Detect which services actually changed so we only build what's needed
+  # Detect which services need to be built.
+  # Push to main / release/* and workflow_dispatch ALWAYS build all 6 images.
+  # Selective diff detection applies only on pull_request, sirius-demo, and
+  # repository_dispatch.
   # ─────────────────────────────────────────────────────────────────────────────
   detect-changes:
     name: Detect Changes
@@ -60,6 +72,7 @@ jobs:
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
           DISPATCH_SUBMODULE: ${{ github.event.client_payload.submodule }}
           DISPATCH_COMMIT_SHA: ${{ github.event.client_payload.commit_sha }}
           DISPATCH_ENGINE_PROMOTION: ${{ github.event.client_payload.engine_promotion }}
@@ -73,6 +86,13 @@ jobs:
             echo "submodule_changes=true" >> "$GITHUB_OUTPUT"
             SUBMODULE="${DISPATCH_SUBMODULE}" COMMIT_SHA="${DISPATCH_COMMIT_SHA}" ENGINE_PROMOTION="${DISPATCH_ENGINE_PROMOTION}" EMIT_CHANGES=1 \
               bash scripts/ci-dispatch-allowlist.sh
+          elif [ "${EVENT_NAME}" = "workflow_dispatch" ] || \
+               { [ "${EVENT_NAME}" = "push" ] && { [ "${GIT_REF}" = "refs/heads/main" ] || [[ "${GIT_REF}" == refs/heads/release/* ]]; }; }; then
+            echo "Full 6-image build required for ${EVENT_NAME} on ${GIT_REF}"
+            echo "sirius_ui_changes=true" >> "$GITHUB_OUTPUT"
+            echo "sirius_api_changes=true" >> "$GITHUB_OUTPUT"
+            echo "sirius_engine_changes=true" >> "$GITHUB_OUTPUT"
+            echo "sirius_infra_changes=true" >> "$GITHUB_OUTPUT"
           else
             if [ "${EVENT_NAME}" = "pull_request" ]; then
               BASE_SHA="${PR_BASE_SHA}"
@@ -89,41 +109,41 @@ jobs:
 
             if grep -q "sirius-ui/" changed_files.txt; then
               echo "UI changes detected"
-              echo "sirius_ui_changes=true" >> $GITHUB_OUTPUT
+              echo "sirius_ui_changes=true" >> "$GITHUB_OUTPUT"
             fi
 
             if grep -q "sirius-api/" changed_files.txt; then
               echo "API changes detected"
-              echo "sirius_api_changes=true" >> $GITHUB_OUTPUT
+              echo "sirius_api_changes=true" >> "$GITHUB_OUTPUT"
             fi
 
             if grep -q "sirius-engine/" changed_files.txt || grep -q "rabbitmq/" changed_files.txt; then
               echo "Engine or RabbitMQ changes detected"
-              echo "sirius_engine_changes=true" >> $GITHUB_OUTPUT
+              echo "sirius_engine_changes=true" >> "$GITHUB_OUTPUT"
             fi
 
             if grep -q -E "^(sirius-postgres/|sirius-rabbitmq/|sirius-valkey/|rabbitmq/)" changed_files.txt; then
               echo "Infrastructure changes detected"
-              echo "sirius_infra_changes=true" >> $GITHUB_OUTPUT
+              echo "sirius_infra_changes=true" >> "$GITHUB_OUTPUT"
             fi
 
             # Release publication requires all six images from the same commit.
-            # Dockerfile, CI, or release metadata tooling changes require a full inventory
+            # Dockerfile, CI, or release metadata tooling changes require a full inventory.
             if grep -q -E "(Dockerfile|\.github/|docker-compose|^testing/fixtures/core-manifest/|^scripts/(core-manifest/|generate-core-manifest\.sh|snapshot-core-build-inventory\.sh))" changed_files.txt; then
               echo "Docker or CI changes detected, rebuilding everything"
-              echo "sirius_ui_changes=true" >> $GITHUB_OUTPUT
-              echo "sirius_api_changes=true" >> $GITHUB_OUTPUT
-              echo "sirius_engine_changes=true" >> $GITHUB_OUTPUT
-              echo "sirius_infra_changes=true" >> $GITHUB_OUTPUT
+              echo "sirius_ui_changes=true" >> "$GITHUB_OUTPUT"
+              echo "sirius_api_changes=true" >> "$GITHUB_OUTPUT"
+              echo "sirius_engine_changes=true" >> "$GITHUB_OUTPUT"
+              echo "sirius_infra_changes=true" >> "$GITHUB_OUTPUT"
             fi
 
             # No specific changes but something did change: full rebuild
             if [ ! -s changed_files.txt ]; then
               echo "General changes detected, rebuilding everything"
-              echo "sirius_ui_changes=true" >> $GITHUB_OUTPUT
-              echo "sirius_api_changes=true" >> $GITHUB_OUTPUT
-              echo "sirius_engine_changes=true" >> $GITHUB_OUTPUT
-              echo "sirius_infra_changes=true" >> $GITHUB_OUTPUT
+              echo "sirius_ui_changes=true" >> "$GITHUB_OUTPUT"
+              echo "sirius_api_changes=true" >> "$GITHUB_OUTPUT"
+              echo "sirius_engine_changes=true" >> "$GITHUB_OUTPUT"
+              echo "sirius_infra_changes=true" >> "$GITHUB_OUTPUT"
             fi
           fi
 
@@ -150,40 +170,55 @@ jobs:
           echo "Registry namespace guard passed."
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Build sirius-ui
-  # PRs build amd64 only; main/dispatch builds both arches (arm64 via QEMU).
+  # Build sirius-ui (staging tag only; never publishes mutable tags directly)
   # ─────────────────────────────────────────────────────────────────────────────
   build-ui:
-    name: "Build UI (${{ matrix.platform }})"
+    name: "Build UI (${{ matrix.arch }})"
     needs: [detect-changes, guard-registry-namespace]
     if: needs.detect-changes.outputs.sirius_ui_changes == 'true'
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+        arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
 
     steps:
       - name: Checkout Sirius repository
         uses: actions/checkout@v4
 
-      - name: Generate image tag
+      - name: Generate staging image tag
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SOURCE_SHA: ${{ github.sha }}
+          DISPATCH_SUBMODULE: ${{ github.event.client_payload.submodule }}
+          DISPATCH_COMMIT_SHA: ${{ github.event.client_payload.commit_sha }}
+          DISPATCH_ENGINE_PROMOTION: ${{ github.event.client_payload.engine_promotion }}
         run: |
-          if [ "${{ github.event_name }}" == "pull_request" ]; then
-            TAG="pr-${{ github.event.number }}"
-          elif [ "${{ github.ref }}" == "refs/heads/release/1.2.x" ]; then
-            TAG="maintenance-1.2"
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "repository_dispatch" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          else
-            TAG="dev"
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "repository_dispatch" ]; then
+            SUBMODULE="${DISPATCH_SUBMODULE}" COMMIT_SHA="${DISPATCH_COMMIT_SHA}" ENGINE_PROMOTION="${DISPATCH_ENGINE_PROMOTION}" APPLY_PIN=1 \
+              bash scripts/ci-dispatch-allowlist.sh
           fi
-          echo "image_tag=$TAG" >> $GITHUB_OUTPUT
+
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            TAG="pr-${PR_NUMBER}"
+          else
+            TAG="sha-${SOURCE_SHA}"
+          fi
+          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+          cache: npm
+          cache-dependency-path: sirius-ui/package-lock.json
 
       - name: Install UI dependencies
         run: npm ci
@@ -212,8 +247,19 @@ jobs:
         run: npm run test:scanner-cancellation
         working-directory: sirius-ui
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      - name: Test Scribe module catalog and evidence helpers
+        run: npm run test:scribe-modules
+        working-directory: sirius-ui
+
+      - name: Test user profile router contract
+        run: npm run test:user-profile
+        working-directory: sirius-ui
+
+      - name: Test scanner controls and release UI regressions
+        run: |
+          npm run test:scanner-controls
+          npm run test:release-ui-fixes
+        working-directory: sirius-ui
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -225,76 +271,39 @@ jobs:
           username: ${{ secrets.GHCR_PUSH_USER }}
           password: ${{ secrets.GHCR_PUSH_TOKEN }}
 
-      - name: Build and push sirius-ui (${{ matrix.platform }})
+      - name: Build and push sirius-ui (${{ matrix.arch }})
         uses: docker/build-push-action@v6
         with:
           context: ./sirius-ui
-          platforms: linux/${{ matrix.platform }}
+          platforms: linux/${{ matrix.arch }}
           push: true
+          cache-from: type=gha,scope=sirius-ui-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=sirius-ui-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/SiriusScan/Sirius
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created }}
+            org.opencontainers.image.licenses=MIT
           build-args: |
-            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'abbeea729b909a239a376806f5b3541bc3b585bc' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-ui:${{ steps.meta.outputs.image_tag }}-${{ matrix.platform }}
-
-  # Merge arch-specific UI images into a single multi-arch manifest
-  merge-ui:
-    name: "Merge UI Manifest"
-    needs: [detect-changes, build-ui]
-    if: needs.detect-changes.outputs.sirius_ui_changes == 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    outputs:
-      image_tag: ${{ steps.meta.outputs.image_tag }}
-    steps:
-      - name: Generate image tag
-        id: meta
-        run: |
-          if [ "${{ github.ref }}" == "refs/heads/release/1.2.x" ]; then
-            echo "image_tag=maintenance-1.2" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "repository_dispatch" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          else
-            echo "image_tag=dev" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.GHCR_PUSH_USER }}
-          password: ${{ secrets.GHCR_PUSH_TOKEN }}
-
-      - name: Create and push multi-arch manifest for sirius-ui
-        run: |
-          TAG="${{ steps.meta.outputs.image_tag }}"
-          BASE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-ui"
-
-          docker buildx imagetools create -t ${BASE}:${TAG} \
-            ${BASE}:${TAG}-amd64 \
-            ${BASE}:${TAG}-arm64
-
-          if [ "${{ steps.meta.outputs.also_tag_beta }}" == "true" ]; then
-            docker buildx imagetools create -t ${BASE}:beta \
-              ${BASE}:${TAG}-amd64 \
-              ${BASE}:${TAG}-arm64
-          fi
-
-          echo "Published ${BASE}:${TAG} (amd64 + arm64)"
+            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'e1da594571c1282eafd2e4fb6c1fdb671fc497d9' }}
+            APP_ADMINISTRATOR_COMMIT_SHA=${{ env.APP_ADMINISTRATOR_COMMIT_SHA || 'b156de9ebfa79f74c776187ac29f1016e5397a80' }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-ui:${{ steps.meta.outputs.image_tag }}-${{ matrix.arch }}
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Build sirius-api
+  # Build sirius-api (staging tag only; blocking Go tests)
   # ─────────────────────────────────────────────────────────────────────────────
   build-api:
-    name: "Build API (${{ matrix.platform }})"
+    name: "Build API (${{ matrix.arch }})"
     needs: [detect-changes, guard-registry-namespace]
     if: needs.detect-changes.outputs.sirius_api_changes == 'true'
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+        arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
 
     steps:
       - name: Checkout Sirius repository
@@ -302,12 +311,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Generate image tag
+      - name: Generate staging image tag
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
-          GIT_REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SOURCE_SHA: ${{ github.sha }}
           DISPATCH_SUBMODULE: ${{ github.event.client_payload.submodule }}
           DISPATCH_COMMIT_SHA: ${{ github.event.client_payload.commit_sha }}
           DISPATCH_ENGINE_PROMOTION: ${{ github.event.client_payload.engine_promotion }}
@@ -320,18 +329,11 @@ jobs:
 
           if [ "${EVENT_NAME}" = "pull_request" ]; then
             TAG="pr-${PR_NUMBER}"
-          elif [ "${GIT_REF}" = "refs/heads/release/1.2.x" ]; then
-            TAG="maintenance-1.2"
-          elif [ "${EVENT_NAME}" = "push" ] && [ "${GIT_REF}" = "refs/heads/main" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> "$GITHUB_OUTPUT"
-          elif [ "${EVENT_NAME}" = "repository_dispatch" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> "$GITHUB_OUTPUT"
           else
-            TAG="dev"
+            TAG="sha-${SOURCE_SHA}"
           fi
           echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Resolve protected OpenAPI baseline ref
         id: openapi_base
@@ -367,38 +369,44 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: "1.24"
 
       - name: Compile-check API code
+        env:
+          GOWORK: "off"
         run: |
           go mod download
-          go vet ./...
+          go vet -mod=readonly ./...
         working-directory: sirius-api
 
       - name: Verify API module composition contract
         env:
+          GOWORK: "off"
           SIRIUS_OPENAPI_BASE_REF: ${{ steps.openapi_base.outputs.base_ref }}
         run: |
-          go test . -run 'TestCommunityModuleInventory|TestCommunityRouteInventory|TestExtensionModuleAddsRouteWithoutChangingCommunityComposition|TestLiveRouteContractCoverage|TestUnclassifiedLiveRouteIsRejected|TestProductionMiddlewareAuthAndRequestID|TestProductionMiddlewareLoggingUsesInProcessSink|TestFixedRoutesNotShadowedByParams' -count=1
-          go test ./internal/contract/ ./middleware/ -count=1
+          go test -mod=readonly . -run 'TestCommunityModuleInventory|TestCommunityRouteInventory|TestExtensionModuleAddsRouteWithoutChangingCommunityComposition|TestLiveRouteContractCoverage|TestUnclassifiedLiveRouteIsRejected|TestProductionMiddlewareAuthAndRequestID|TestProductionMiddlewareLoggingUsesInProcessSink|TestFixedRoutesNotShadowedByParams' -count=1
+          go test -mod=readonly ./internal/contract/ ./middleware/ -count=1
         working-directory: sirius-api
 
-
       - name: Test scan stop interleavings with fake stores and publishers
-        run: go test ./handlers -run '^TestScanStop' -v -count=1
+        env:
+          GOWORK: "off"
+        run: go test -mod=readonly ./handlers -run '^TestScanStop' -v -count=1
         working-directory: sirius-api
 
       - name: Test network inventory REST projection
-        run: go test -v ./handlers -run '^TestScanStatusNetworkInventoryFixtures$' -count=1
+        env:
+          GOWORK: "off"
+        run: go test -mod=readonly -v ./handlers -run '^TestScanStatusNetworkInventoryFixtures$' -count=1
         working-directory: sirius-api
 
-      - name: Run API tests (non-blocking)
-        continue-on-error: true
-        run: go test ./... -short -count=1
+      - name: Run API unit tests (blocking)
+        continue-on-error: false
+        env:
+          GOWORK: "off"
+          SIRIUS_OPENAPI_BASE_REF: ${{ steps.openapi_base.outputs.base_ref }}
+        run: go test -mod=readonly ./... -short -count=1
         working-directory: sirius-api
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -410,91 +418,53 @@ jobs:
           username: ${{ secrets.GHCR_PUSH_USER }}
           password: ${{ secrets.GHCR_PUSH_TOKEN }}
 
-      - name: Build and push sirius-api (${{ matrix.platform }})
+      - name: Build and push sirius-api (${{ matrix.arch }})
         uses: docker/build-push-action@v6
         with:
           context: ./sirius-api
-          platforms: linux/${{ matrix.platform }}
+          platforms: linux/${{ matrix.arch }}
           push: true
+          cache-from: type=gha,scope=sirius-api-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=sirius-api-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/SiriusScan/Sirius
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created }}
+            org.opencontainers.image.licenses=MIT
           # Fallback SHAs MUST match sirius-engine/Dockerfile ARG defaults.
           # Enforced by .github/workflows/check-pin-consistency.yml.
           build-args: |
-            GO_API_COMMIT_SHA=${{ env.GO_API_COMMIT_SHA || '18f26a4cacb098975791be91d13f2a88eca546b1' }}
-            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'abbeea729b909a239a376806f5b3541bc3b585bc' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-api:${{ steps.meta.outputs.image_tag }}-${{ matrix.platform }}
-
-  # Merge arch-specific API images into a single multi-arch manifest
-  merge-api:
-    name: "Merge API Manifest"
-    needs: [detect-changes, build-api]
-    if: needs.detect-changes.outputs.sirius_api_changes == 'true' && github.event_name != 'pull_request'
-
-    runs-on: ubuntu-latest
-    outputs:
-      image_tag: ${{ steps.meta.outputs.image_tag }}
-    steps:
-      - name: Generate image tag
-        id: meta
-        run: |
-          if [ "${{ github.ref }}" == "refs/heads/release/1.2.x" ]; then
-            echo "image_tag=maintenance-1.2" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "repository_dispatch" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          else
-            echo "image_tag=dev" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.GHCR_PUSH_USER }}
-          password: ${{ secrets.GHCR_PUSH_TOKEN }}
-
-      - name: Create and push multi-arch manifest for sirius-api
-        run: |
-          TAG="${{ steps.meta.outputs.image_tag }}"
-          BASE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-api"
-
-          docker buildx imagetools create -t ${BASE}:${TAG} \
-            ${BASE}:${TAG}-amd64 \
-            ${BASE}:${TAG}-arm64
-
-          if [ "${{ steps.meta.outputs.also_tag_beta }}" == "true" ]; then
-            docker buildx imagetools create -t ${BASE}:beta \
-              ${BASE}:${TAG}-amd64 \
-              ${BASE}:${TAG}-arm64
-          fi
-
-          echo "Published ${BASE}:${TAG} (amd64 + arm64)"
+            GO_API_COMMIT_SHA=${{ env.GO_API_COMMIT_SHA || '7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60' }}
+            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'e1da594571c1282eafd2e4fb6c1fdb671fc497d9' }}
+            APP_ADMINISTRATOR_COMMIT_SHA=${{ env.APP_ADMINISTRATOR_COMMIT_SHA || 'b156de9ebfa79f74c776187ac29f1016e5397a80' }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-api:${{ steps.meta.outputs.image_tag }}-${{ matrix.arch }}
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Build sirius-engine
+  # Build sirius-engine (staging tag only)
   # ─────────────────────────────────────────────────────────────────────────────
   build-engine:
-    name: "Build Engine (${{ matrix.platform }})"
+    name: "Build Engine (${{ matrix.arch }})"
     needs: [detect-changes, guard-registry-namespace]
     if: needs.detect-changes.outputs.sirius_engine_changes == 'true'
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+        arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
 
     steps:
       - name: Checkout Sirius repository
         uses: actions/checkout@v4
 
-      - name: Generate image tag and submodule SHAs
+      - name: Generate staging image tag and submodule SHAs
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
-          GIT_REF: ${{ github.ref }}
-          PR_NUMBER: ${{ github.event.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SOURCE_SHA: ${{ github.sha }}
           DISPATCH_SUBMODULE: ${{ github.event.client_payload.submodule }}
           DISPATCH_COMMIT_SHA: ${{ github.event.client_payload.commit_sha }}
           DISPATCH_ENGINE_PROMOTION: ${{ github.event.client_payload.engine_promotion }}
@@ -507,37 +477,32 @@ jobs:
 
           if [ "${EVENT_NAME}" = "pull_request" ]; then
             TAG="pr-${PR_NUMBER}"
-          elif [ "${GIT_REF}" = "refs/heads/release/1.2.x" ]; then
-            TAG="maintenance-1.2"
-          elif [ "${EVENT_NAME}" = "push" ] && [ "${GIT_REF}" = "refs/heads/main" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> "$GITHUB_OUTPUT"
-          elif [ "${EVENT_NAME}" = "repository_dispatch" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> "$GITHUB_OUTPUT"
           else
-            TAG="dev"
+            TAG="sha-${SOURCE_SHA}"
           fi
           echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: "1.24"
 
-      - name: Compile-check Engine code
+      - name: Compile-check Engine code and startup script
+        env:
+          GOWORK: "off"
         run: |
+          bash -n start-enhanced.sh
           go mod download
           go vet ./...
         working-directory: sirius-engine
 
       - name: Run Engine tests (non-blocking)
         continue-on-error: true
+        env:
+          GOWORK: "off"
         run: go test ./... -short -count=1
         working-directory: sirius-engine
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -549,85 +514,42 @@ jobs:
           username: ${{ secrets.GHCR_PUSH_USER }}
           password: ${{ secrets.GHCR_PUSH_TOKEN }}
 
-      - name: Build and push sirius-engine (${{ matrix.platform }})
+      - name: Build and push sirius-engine (${{ matrix.arch }})
         uses: docker/build-push-action@v6
         with:
           context: ./sirius-engine
-          platforms: linux/${{ matrix.platform }}
+          platforms: linux/${{ matrix.arch }}
           push: true
+          cache-from: type=gha,scope=sirius-engine-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=sirius-engine-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/SiriusScan/Sirius
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created }}
+            org.opencontainers.image.licenses=MIT
           # Fallback SHAs MUST match sirius-engine/Dockerfile ARG defaults.
           # Floating refs (main/master) are forbidden; use a full SHA or a tag.
           # Enforced by .github/workflows/check-pin-consistency.yml.
           # See documentation/dev/architecture/README.engine-component-pinning.md.
           build-args: |
-            GO_API_COMMIT_SHA=${{ env.GO_API_COMMIT_SHA || '18f26a4cacb098975791be91d13f2a88eca546b1' }}
-            APP_SCANNER_COMMIT_SHA=${{ env.APP_SCANNER_COMMIT_SHA || '68fbaa435b2b99af8f52883793819b952f48002f' }}
-            APP_TERMINAL_COMMIT_SHA=${{ env.APP_TERMINAL_COMMIT_SHA || '55d76dc405e6c2d49ae39222705d5fa24a4343c0' }}
-            SIRIUS_NSE_COMMIT_SHA=${{ env.SIRIUS_NSE_COMMIT_SHA || 'b4a6590d9c6c8ba0b9ca2f55bf2550f52c4a162c' }}
-            APP_AGENT_COMMIT_SHA=${{ env.APP_AGENT_COMMIT_SHA || '34d8dee3abb733f9b9b291867c13d2bbe12a6a90' }}
-            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'abbeea729b909a239a376806f5b3541bc3b585bc' }}
+            GO_API_COMMIT_SHA=${{ env.GO_API_COMMIT_SHA || '7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60' }}
+            APP_SCANNER_COMMIT_SHA=${{ env.APP_SCANNER_COMMIT_SHA || 'b0bf96e1b8b7e299ef301f1845cc5e9c5be8178a' }}
+            APP_TERMINAL_COMMIT_SHA=${{ env.APP_TERMINAL_COMMIT_SHA || 'bd77d90025015b674ca9478a5773615c96c8d3ea' }}
+            SIRIUS_NSE_COMMIT_SHA=${{ env.SIRIUS_NSE_COMMIT_SHA || '1afe2f9a4e0bae573c03192eb03e61b23ea90a05' }}
+            APP_AGENT_COMMIT_SHA=${{ env.APP_AGENT_COMMIT_SHA || '33730853e8a3767eecfef1022692e289ce1307de' }}
+            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'e1da594571c1282eafd2e4fb6c1fdb671fc497d9' }}
             APP_ADMINISTRATOR_COMMIT_SHA=${{ env.APP_ADMINISTRATOR_COMMIT_SHA || 'b156de9ebfa79f74c776187ac29f1016e5397a80' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-engine:${{ steps.meta.outputs.image_tag }}-${{ matrix.platform }}
-
-  # Merge arch-specific Engine images into a single multi-arch manifest
-  merge-engine:
-    name: "Merge Engine Manifest"
-    needs: [detect-changes, build-engine]
-    if: needs.detect-changes.outputs.sirius_engine_changes == 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    outputs:
-      image_tag: ${{ steps.meta.outputs.image_tag }}
-    steps:
-      - name: Generate image tag
-        id: meta
-        run: |
-          if [ "${{ github.ref }}" == "refs/heads/release/1.2.x" ]; then
-            echo "image_tag=maintenance-1.2" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "repository_dispatch" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          else
-            echo "image_tag=dev" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.GHCR_PUSH_USER }}
-          password: ${{ secrets.GHCR_PUSH_TOKEN }}
-
-      - name: Create and push multi-arch manifest for sirius-engine
-        run: |
-          TAG="${{ steps.meta.outputs.image_tag }}"
-          BASE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-engine"
-
-          docker buildx imagetools create -t ${BASE}:${TAG} \
-            ${BASE}:${TAG}-amd64 \
-            ${BASE}:${TAG}-arm64
-
-          if [ "${{ steps.meta.outputs.also_tag_beta }}" == "true" ]; then
-            docker buildx imagetools create -t ${BASE}:beta \
-              ${BASE}:${TAG}-amd64 \
-              ${BASE}:${TAG}-arm64
-          fi
-
-          echo "Published ${BASE}:${TAG} (amd64 + arm64)"
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-engine:${{ steps.meta.outputs.image_tag }}-${{ matrix.arch }}
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Build infrastructure images used by the default public stack.
+  # Build infrastructure images used by the default public stack (staging tag only).
+  # Strictly gated on sirius_infra_changes == 'true' so unrelated repository_dispatch
+  # events do not trigger unnecessary infra rebuilds.
   # ─────────────────────────────────────────────────────────────────────────────
   build-infra:
-    name: "Build Infra (${{ matrix.service }}, ${{ matrix.platform }})"
+    name: "Build Infra (${{ matrix.service }}, ${{ matrix.arch }})"
     needs: [detect-changes, guard-registry-namespace]
-    if: >
-      needs.detect-changes.outputs.sirius_infra_changes == 'true' ||
-      github.event_name == 'repository_dispatch' ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/1.2.x'))
-    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.sirius_infra_changes == 'true'
     permissions:
       contents: read
       packages: write
@@ -635,32 +557,36 @@ jobs:
       fail-fast: false
       matrix:
         service: [sirius-postgres, sirius-rabbitmq, sirius-valkey]
-        platform: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+        arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
 
     steps:
       - name: Checkout Sirius repository
         uses: actions/checkout@v4
 
-      - name: Generate image tag
+      - name: Generate staging image tag
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SOURCE_SHA: ${{ github.sha }}
+          DISPATCH_SUBMODULE: ${{ github.event.client_payload.submodule }}
+          DISPATCH_COMMIT_SHA: ${{ github.event.client_payload.commit_sha }}
+          DISPATCH_ENGINE_PROMOTION: ${{ github.event.client_payload.engine_promotion }}
         run: |
-          if [ "${{ github.event_name }}" == "pull_request" ]; then
-            TAG="pr-${{ github.event.number }}"
-          elif [ "${{ github.ref }}" == "refs/heads/release/1.2.x" ]; then
-            TAG="maintenance-1.2"
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "repository_dispatch" ]; then
-            TAG="latest"
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          else
-            TAG="dev"
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "repository_dispatch" ]; then
+            SUBMODULE="${DISPATCH_SUBMODULE}" COMMIT_SHA="${DISPATCH_COMMIT_SHA}" ENGINE_PROMOTION="${DISPATCH_ENGINE_PROMOTION}" APPLY_PIN=1 \
+              bash scripts/ci-dispatch-allowlist.sh
           fi
-          echo "image_tag=$TAG" >> $GITHUB_OUTPUT
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            TAG="pr-${PR_NUMBER}"
+          else
+            TAG="sha-${SOURCE_SHA}"
+          fi
+          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -672,83 +598,30 @@ jobs:
           username: ${{ secrets.GHCR_PUSH_USER }}
           password: ${{ secrets.GHCR_PUSH_TOKEN }}
 
-      - name: Build and push infra image (${{ matrix.service }}, ${{ matrix.platform }})
+      - name: Build and push infra image (${{ matrix.service }}, ${{ matrix.arch }})
         uses: docker/build-push-action@v6
         with:
           context: ./${{ matrix.service }}
-          platforms: linux/${{ matrix.platform }}
+          platforms: linux/${{ matrix.arch }}
           push: true
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/SiriusScan/Sirius
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created }}
+            org.opencontainers.image.licenses=MIT
           build-args: |
-            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'abbeea729b909a239a376806f5b3541bc3b585bc' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}:${{ steps.meta.outputs.image_tag }}-${{ matrix.platform }}
-
-  merge-infra:
-    name: "Merge Infra Manifest (${{ matrix.service }})"
-    needs: [detect-changes, build-infra]
-    if: >
-      github.event_name != 'pull_request' &&
-      (
-        needs.detect-changes.outputs.sirius_infra_changes == 'true' ||
-        github.event_name == 'repository_dispatch' ||
-        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/1.2.x'))
-      )
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        service: [sirius-postgres, sirius-rabbitmq, sirius-valkey]
-    steps:
-      - name: Generate image tag
-        id: meta
-        run: |
-          if [ "${{ github.ref }}" == "refs/heads/release/1.2.x" ]; then
-            echo "image_tag=maintenance-1.2" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event_name }}" == "repository_dispatch" ]; then
-            echo "image_tag=latest" >> $GITHUB_OUTPUT
-            echo "also_tag_beta=true" >> $GITHUB_OUTPUT
-          else
-            echo "image_tag=dev" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.GHCR_PUSH_USER }}
-          password: ${{ secrets.GHCR_PUSH_TOKEN }}
-
-      - name: Create and push multi-arch manifest for infra image
-        run: |
-          TAG="${{ steps.meta.outputs.image_tag }}"
-          BASE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}"
-
-          docker buildx imagetools create -t ${BASE}:${TAG} \
-            ${BASE}:${TAG}-amd64 \
-            ${BASE}:${TAG}-arm64
-
-          if [ "${{ steps.meta.outputs.also_tag_beta }}" == "true" ]; then
-            docker buildx imagetools create -t ${BASE}:beta \
-              ${BASE}:${TAG}-amd64 \
-              ${BASE}:${TAG}-arm64
-          fi
-
-          echo "Published ${BASE}:${TAG} (amd64 + arm64)"
+            APP_SYSTEM_MONITOR_COMMIT_SHA=${{ env.APP_SYSTEM_MONITOR_COMMIT_SHA || 'e1da594571c1282eafd2e4fb6c1fdb671fc497d9' }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.service }}:${{ steps.meta.outputs.image_tag }}-${{ matrix.arch }}
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Integration Test
+  # Integration Test (blocks manifest publication!)
   #
-  # Runs after at least one service build (or merge for multi-arch) succeeds.
-  # Key fixes vs the previous version:
-  #   1. sirius-api is ALWAYS started when sirius-engine is tested, because
-  #      start-enhanced.sh validates the API key contract at startup.
-  #   2. sirius-engine depends_on sirius-api in the test compose config.
-  #   3. The health-wait loop covers sirius-api even when only engine changed.
+  # Runs the real installer + docker-compose.yaml (with sirius-migrate,
+  # SIRIUS_SCHEMA_MODE=verify, TLS, and built sirius-postgres/rabbitmq/valkey)
+  # against the staging sha-<commit>-amd64 (or pr-<N>-amd64) images BEFORE any
+  # mutable channel tag (:latest / :beta / :maintenance-1.2) is published.
   # ─────────────────────────────────────────────────────────────────────────────
   test:
     name: Integration Test
@@ -757,13 +630,19 @@ jobs:
       - build-ui
       - build-api
       - build-engine
+      - build-infra
     runs-on: ubuntu-latest
     if: >
       always() &&
+      (needs.build-ui.result == 'success' || needs.build-ui.result == 'skipped') &&
+      (needs.build-api.result == 'success' || needs.build-api.result == 'skipped') &&
+      (needs.build-engine.result == 'success' || needs.build-engine.result == 'skipped') &&
+      (needs.build-infra.result == 'success' || needs.build-infra.result == 'skipped') &&
       (
         needs.build-ui.result == 'success' ||
         needs.build-api.result == 'success' ||
-        needs.build-engine.result == 'success'
+        needs.build-engine.result == 'success' ||
+        needs.build-infra.result == 'success'
       )
     steps:
       - name: Checkout code
@@ -779,311 +658,164 @@ jobs:
           username: ${{ secrets.GHCR_PUSH_USER }}
           password: ${{ secrets.GHCR_PUSH_TOKEN }}
 
-      - name: Determine image tag
+      - name: Determine staging image references
         id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SOURCE_SHA: ${{ github.sha }}
+          UI_BUILT: ${{ needs.build-ui.result }}
+          API_BUILT: ${{ needs.build-api.result }}
+          ENGINE_BUILT: ${{ needs.build-engine.result }}
+          INFRA_BUILT: ${{ needs.build-infra.result }}
         run: |
-          # Compute the tag the same way build jobs do (from event context).
-          # build-* are matrix jobs with no job-level outputs, so we cannot
-          # use needs.build-ui.outputs.image_tag — it is always empty.
-          if [ "${{ github.event_name }}" == "pull_request" ]; then
-            TAG="pr-${{ github.event.number }}"
-          elif [ "${{ github.ref }}" == "refs/heads/release/1.2.x" ]; then
-            TAG="maintenance-1.2"
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            TAG="latest"
-          elif [ "${{ github.event_name }}" == "push" ] && [ "${{ github.ref }}" == "refs/heads/sirius-demo" ]; then
-            TAG="dev"
-          elif [ "${{ github.event_name }}" == "repository_dispatch" ]; then
-            TAG="latest"
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            STAGING_TAG="pr-${PR_NUMBER}-amd64"
           else
-            TAG="latest"
+            STAGING_TAG="sha-${SOURCE_SHA}-amd64"
           fi
-          # Integration tests always use the amd64 arch-specific image tag
-          echo "image_tag=${TAG}-amd64" >> $GITHUB_OUTPUT
-          echo "Using image tag: ${TAG}-amd64"
 
-      - name: Create test environment
+          # For unchanged services on selective runs (PR / repository_dispatch), fall
+          # back to the published multi-arch :latest tag (Docker resolves amd64 natively).
+          FALLBACK_TAG="latest"
+          PREFIX="${REGISTRY}/${IMAGE_NAMESPACE}"
+
+          resolve_ref() {
+            local svc="$1"
+            local built="$2"
+            if [ "${built}" = "success" ]; then
+              printf '%s/%s:%s' "${PREFIX}" "${svc}" "${STAGING_TAG}"
+            else
+              printf '%s/%s:%s' "${PREFIX}" "${svc}" "${FALLBACK_TAG}"
+            fi
+          }
+
+          {
+            echo "SIRIUS_UI_IMAGE=$(resolve_ref sirius-ui "${UI_BUILT}")"
+            echo "SIRIUS_API_IMAGE=$(resolve_ref sirius-api "${API_BUILT}")"
+            echo "SIRIUS_ENGINE_IMAGE=$(resolve_ref sirius-engine "${ENGINE_BUILT}")"
+            echo "SIRIUS_POSTGRES_IMAGE=$(resolve_ref sirius-postgres "${INFRA_BUILT}")"
+            echo "SIRIUS_RABBITMQ_IMAGE=$(resolve_ref sirius-rabbitmq "${INFRA_BUILT}")"
+            echo "SIRIUS_VALKEY_IMAGE=$(resolve_ref sirius-valkey "${INFRA_BUILT}")"
+          } >> "$GITHUB_ENV"
+
+          echo "image_tag=${STAGING_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Staging tag: ${STAGING_TAG} (fallback for unchanged services: ${FALLBACK_TAG})"
+
+      - name: Provision runtime config, secrets, and gRPC TLS via installer
         run: |
-          cat > docker-compose.test.yml << 'EOF'
-          name: sirius-test
+          set -euo pipefail
+          docker compose -f docker-compose.installer.yaml run --rm --build sirius-installer --non-interactive --no-print-secrets
+
+          for required_file in .env secrets/sirius_api_key.txt secrets/grpc-server.crt secrets/grpc-server.key; do
+            if [ ! -s "${required_file}" ]; then
+              echo "::error::Installer did not provision required file: ${required_file}"
+              exit 1
+            fi
+          done
+
+          cat > docker-compose.ci-test.yml << 'EOF'
           services:
             sirius-postgres:
-              image: postgres:15-alpine
-              environment:
-                POSTGRES_USER: postgres
-                POSTGRES_PASSWORD: postgres
-                POSTGRES_DB: sirius_test
-              tmpfs:
-                - /var/lib/postgresql/data
-              healthcheck:
-                test: ["CMD-SHELL", "pg_isready -U postgres"]
-                interval: 5s
-                timeout: 5s
-                retries: 10
-
+              image: ${SIRIUS_POSTGRES_IMAGE}
+              pull_policy: always
             sirius-rabbitmq:
-              image: rabbitmq:3-management
-              environment:
-                RABBITMQ_DEFAULT_USER: guest
-                RABBITMQ_DEFAULT_PASS: guest
-              healthcheck:
-                test: ["CMD", "rabbitmq-diagnostics", "ping"]
-                interval: 5s
-                timeout: 5s
-                retries: 10
-
+              image: ${SIRIUS_RABBITMQ_IMAGE}
+              pull_policy: always
             sirius-valkey:
-              image: valkey/valkey:latest
-              healthcheck:
-                test: ["CMD", "redis-cli", "ping"]
-                interval: 5s
-                timeout: 5s
-                retries: 10
-
-            sirius-ui:
-              image: ${SIRIUS_UI_IMAGE}
-              environment:
-                - NODE_ENV=production
-                - SKIP_ENV_VALIDATION=1
-                - DATABASE_URL=postgresql://postgres:postgres@sirius-postgres:5432/sirius_test
-                - NEXTAUTH_SECRET=test-secret
-                - INITIAL_ADMIN_PASSWORD=test-admin-password
-                - NEXTAUTH_URL=http://localhost:3000
-                - SIRIUS_API_URL=http://sirius-api:9001
-                - NEXT_PUBLIC_SIRIUS_API_URL=http://localhost:9001
-                - SIRIUS_API_KEY_FILE=/run/secrets/sirius_api_key
-              secrets:
-                - sirius_api_key
-              depends_on:
-                sirius-postgres:
-                  condition: service_healthy
-              healthcheck:
-                test: ["CMD-SHELL", "wget -q --tries=1 -O /dev/null http://127.0.0.1:3000/"]
-                interval: 10s
-                timeout: 5s
-                retries: 12
-                start_period: 15s
-
+              image: ${SIRIUS_VALKEY_IMAGE}
+              pull_policy: always
+            sirius-migrate:
+              image: ${SIRIUS_API_IMAGE}
+              pull_policy: always
             sirius-api:
               image: ${SIRIUS_API_IMAGE}
-              environment:
-                - GO_ENV=production
-                - API_PORT=9001
-                - POSTGRES_HOST=sirius-postgres
-                - POSTGRES_USER=postgres
-                - POSTGRES_PASSWORD=postgres
-                - POSTGRES_DB=sirius_test
-                - POSTGRES_PORT=5432
-                - VALKEY_HOST=sirius-valkey
-                - VALKEY_PORT=6379
-                - RABBITMQ_URL=amqp://guest:guest@sirius-rabbitmq:5672/
-                - LOG_LEVEL=info
-                - SIRIUS_API_KEY_FILE=/run/secrets/sirius_api_key
-              secrets:
-                - sirius_api_key
-              depends_on:
-                sirius-postgres:
-                  condition: service_healthy
-                sirius-rabbitmq:
-                  condition: service_healthy
-                sirius-valkey:
-                  condition: service_healthy
-              healthcheck:
-                test: ["CMD-SHELL", "KEY=$(tr -d '\\r\\n' < /run/secrets/sirius_api_key); STATUS=$(curl -s -o /dev/null -w '%{http_code}' -H \"X-API-Key: $$KEY\" http://127.0.0.1:9001/host/); echo \"API health probe: $$STATUS\"; [ -n \"$$STATUS\" ] && [ \"$$STATUS\" != '000' ] && echo \"$$STATUS\" | grep -qvE '^5'"]
-                interval: 10s
-                timeout: 10s
-                retries: 24
-                start_period: 30s
-
+              pull_policy: always
+            sirius-ui:
+              image: ${SIRIUS_UI_IMAGE}
+              pull_policy: always
             sirius-engine:
               image: ${SIRIUS_ENGINE_IMAGE}
-              environment:
-                - GO_ENV=production
-                - ENGINE_MAIN_PORT=5174
-                - GRPC_AGENT_PORT=50051
-                - GRPC_TRANSPORT=tls
-                - GRPC_TLS_CERT_FILE=/run/secrets/grpc_server_cert
-                - GRPC_TLS_KEY_FILE=/run/secrets/grpc_server_key
-                - POSTGRES_HOST=sirius-postgres
-                - POSTGRES_USER=postgres
-                - POSTGRES_PASSWORD=postgres
-                - POSTGRES_DB=sirius_test
-                - POSTGRES_PORT=5432
-                - VALKEY_HOST=sirius-valkey
-                - VALKEY_PORT=6379
-                - RABBITMQ_URL=amqp://guest:guest@sirius-rabbitmq:5672/
-                - LOG_LEVEL=info
-                - SIRIUS_API_KEY_FILE=/run/secrets/sirius_api_key
-                - SIRIUS_API_URL=http://sirius-api:9001
-                - API_BASE_URL=http://sirius-api:9001
-              ports:
-                - "127.0.0.1:50051:50051"
-              secrets:
-                - sirius_api_key
-                - grpc_server_cert
-                - grpc_server_key
-              depends_on:
-                sirius-postgres:
-                  condition: service_healthy
-                sirius-rabbitmq:
-                  condition: service_healthy
-                sirius-valkey:
-                  condition: service_healthy
-                sirius-api:
-                  condition: service_healthy
-              healthcheck:
-                test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/50051"]
-                interval: 10s
-                timeout: 5s
-                retries: 12
-                start_period: 30s
-
-          secrets:
-            sirius_api_key:
-              file: ./secrets/sirius_api_key.txt
-            grpc_server_cert:
-              file: ${CI_AGENT_TLS_DIR}/server.crt
-            grpc_server_key:
-              file: ${CI_AGENT_TLS_DIR}/server.key
+              pull_policy: always
           EOF
 
-          CI_AGENT_TLS_DIR="$(mktemp -d "${RUNNER_TEMP}/agent-tls.XXXXXX")"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-            -keyout "${CI_AGENT_TLS_DIR}/server.key" -out "${CI_AGENT_TLS_DIR}/server.crt" \
-            -subj '/CN=sirius-engine' -addext 'subjectAltName=DNS:sirius-engine,DNS:localhost,IP:127.0.0.1' >/dev/null 2>&1
-          # Compose file secrets retain host mode. The containing directory is
-          # private to the CI runner; the non-root engine needs read access.
-          chmod 644 "${CI_AGENT_TLS_DIR}/server.key" "${CI_AGENT_TLS_DIR}/server.crt"
-          echo "CI_AGENT_TLS_DIR=${CI_AGENT_TLS_DIR}" >> "$GITHUB_ENV"
-          mkdir -p secrets
-          printf '%s\n' 'ci-placeholder-api-key' > secrets/sirius_api_key.txt
-          chmod 644 secrets/sirius_api_key.txt
-
-          IMAGE_TAG="${{ steps.tag.outputs.image_tag }}"
-          export SIRIUS_UI_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-ui:${IMAGE_TAG}"
-          export SIRIUS_API_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-api:${IMAGE_TAG}"
-          export SIRIUS_ENGINE_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/sirius-engine:${IMAGE_TAG}"
-          echo "SIRIUS_UI_IMAGE=$SIRIUS_UI_IMAGE" >> $GITHUB_ENV
-          echo "SIRIUS_API_IMAGE=$SIRIUS_API_IMAGE" >> $GITHUB_ENV
-          echo "SIRIUS_ENGINE_IMAGE=$SIRIUS_ENGINE_IMAGE" >> $GITHUB_ENV
-
-      - name: Run integration test
+      - name: Run full-stack integration test (installer + migrate + verify + TLS)
         run: |
-          echo "Starting integration test..."
+          set -euo pipefail
+          COMPOSE_ARGS=(-f docker-compose.yaml -f docker-compose.ci-test.yml)
 
-          # 1. Infrastructure services
-          docker compose -f docker-compose.test.yml up -d sirius-postgres sirius-rabbitmq sirius-valkey
+          echo "Pulling staging test images..."
+          docker compose "${COMPOSE_ARGS[@]}" pull
 
-          echo "Waiting for infrastructure services to become healthy..."
-          timeout 90 bash -c '
-            until docker compose -f docker-compose.test.yml ps --format json | \
-              python3 -c "
-          import sys, json
-          svcs = [json.loads(l) for l in sys.stdin if l.strip()]
-          infra = [s for s in svcs if s[\"Service\"] in (\"sirius-postgres\",\"sirius-rabbitmq\",\"sirius-valkey\")]
-          healthy = [s for s in infra if s.get(\"Health\",\"\") == \"healthy\"]
-          sys.exit(0 if len(healthy) == 3 else 1)
-          "; do sleep 3; done
+          echo "Starting full Sirius stack..."
+          docker compose "${COMPOSE_ARGS[@]}" up -d
+
+          echo "Waiting for sirius-migrate to complete successfully..."
+          timeout 120 bash -c '
+            until [ "$(docker inspect --format "{{.State.Status}}:{{.State.ExitCode}}" sirius-migrate 2>/dev/null)" = "exited:0" ]; do
+              status="$(docker inspect --format "{{.State.Status}}:{{.State.ExitCode}}" sirius-migrate 2>/dev/null || true)"
+              case "$status" in
+                exited:*) echo "::error::sirius-migrate failed ($status)"; docker logs sirius-migrate || true; exit 1 ;;
+              esac
+              sleep 2
+            done
           '
-          echo "Infrastructure healthy"
+          echo "sirius-migrate exited 0"
 
-          # 2. Determine which application services to test.
-          #    IMPORTANT: sirius-api must always be started alongside sirius-engine
-          #    because start-enhanced.sh validates the API key contract at startup.
-          SERVICES_TO_TEST=""
-          API_REQUIRED=false
-
-          if [ "${{ needs.detect-changes.outputs.sirius_api_changes }}" == "true" ]; then
-            SERVICES_TO_TEST="$SERVICES_TO_TEST sirius-api"
-            API_REQUIRED=true
-          fi
-
-          if [ "${{ needs.detect-changes.outputs.sirius_engine_changes }}" == "true" ]; then
-            SERVICES_TO_TEST="$SERVICES_TO_TEST sirius-engine"
-            # Engine requires the API to be running for its startup preflight check
-            if [ "$API_REQUIRED" != "true" ]; then
-              SERVICES_TO_TEST="sirius-api$SERVICES_TO_TEST"
-              API_REQUIRED=true
-              echo "Adding sirius-api as required dependency for sirius-engine"
-            fi
-          fi
-
-          if [ "${{ needs.detect-changes.outputs.sirius_ui_changes }}" == "true" ]; then
-            SERVICES_TO_TEST="$SERVICES_TO_TEST sirius-ui"
-          fi
-
-          if [ -z "$SERVICES_TO_TEST" ]; then
-            echo "No application services to test"
-            exit 0
-          fi
-
-          echo "Starting application services:$SERVICES_TO_TEST"
-          docker compose -f docker-compose.test.yml up -d $SERVICES_TO_TEST
-
-          # 3. Wait for each service to become healthy using Docker's built-in health status.
-          #    This avoids exec-into-container quoting issues (e.g. the engine uses
-          #    /dev/tcp which requires bash and breaks sh -c quoting).
-          for SVC in $SERVICES_TO_TEST; do
-            CONTAINER="sirius-test-${SVC}-1"
-            echo "Waiting for $SVC..."
-            timeout 180 bash -c "until [ \"\$(docker inspect --format '{{.State.Health.Status}}' ${CONTAINER} 2>/dev/null)\" = 'healthy' ]; do sleep 5; done" \
+          for SVC in sirius-postgres sirius-rabbitmq sirius-valkey sirius-api sirius-ui sirius-engine; do
+            echo "Waiting for ${SVC} to become healthy..."
+            timeout 180 bash -c "until [ \"\$(docker inspect --format '{{.State.Health.Status}}' ${SVC} 2>/dev/null)\" = 'healthy' ]; do sleep 3; done" \
               || { echo "::error::Timeout waiting for ${SVC} to become healthy"; exit 1; }
-            echo "$SVC is healthy"
+            echo "  ${SVC} is healthy"
           done
 
-          # 4. Final health assertions
-          echo "Service status:"
-          docker compose -f docker-compose.test.yml ps
-
-          echo "Running final health assertions..."
-          FAILED=0
-          for SVC in $SERVICES_TO_TEST; do
-            CONTAINER="sirius-test-${SVC}-1"
-            HEALTH=$(docker inspect --format '{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null)
-            if [ "$HEALTH" = "healthy" ]; then
-              echo "  $SVC passed (healthy)"
-            else
-              echo "  $SVC FAILED (status: ${HEALTH:-unknown})"
-              FAILED=1
-            fi
-          done
-
-          if [ "$FAILED" -eq 1 ]; then
-            echo "::error::One or more services failed their health check"
+          echo "Verifying API health and authenticated /host/ contract..."
+          curl -fsS http://127.0.0.1:9001/health >/dev/null
+          API_KEY="$(tr -d '\r\n' < secrets/sirius_api_key.txt)"
+          HTTP_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H "X-API-Key: ${API_KEY}" http://127.0.0.1:9001/host/)"
+          [ "${HTTP_CODE}" -ge 200 ] && [ "${HTTP_CODE}" -lt 300 ] || {
+            echo "::error::Expected 2xx from GET /host/, got HTTP ${HTTP_CODE}"
             exit 1
-          fi
-          if [[ " $SERVICES_TO_TEST " == *" sirius-engine "* ]]; then
-            openssl s_client -connect 127.0.0.1:50051 -servername sirius-engine \
-              -verify_hostname sirius-engine -verify_return_error \
-              -CAfile "${CI_AGENT_TLS_DIR}/server.crt" </dev/null >/dev/null
-          fi
-          echo "All health checks passed"
+          }
+
+          echo "Verifying UI root endpoint..."
+          curl -fsS -o /dev/null http://127.0.0.1:3000/
+
+          echo "Verifying agent gRPC TLS handshake on 127.0.0.1:50051..."
+          timeout 60 bash -c 'until openssl s_client -connect 127.0.0.1:50051 -servername sirius-engine -verify_hostname sirius-engine -verify_return_error -CAfile secrets/grpc-server.crt </dev/null >/dev/null 2>&1; do sleep 2; done'
+
+          echo "Verifying runtime auth contract..."
+          bash scripts/verify-runtime-auth-contract.sh
+
+          docker compose "${COMPOSE_ARGS[@]}" ps
+          echo "All integration tests passed."
 
       - name: Capture diagnostics on failure
         if: failure()
         run: |
           mkdir -p ci-diagnostics
+          COMPOSE_ARGS=(-f docker-compose.yaml -f docker-compose.ci-test.yml)
           echo "=== docker compose ps ===" > ci-diagnostics/compose-status.txt
-          docker compose -f docker-compose.test.yml ps --format "table {{.Name}}\t{{.Service}}\t{{.Status}}\t{{.Health}}" \
+          docker compose "${COMPOSE_ARGS[@]}" ps --all --format "table {{.Name}}\t{{.Service}}\t{{.Status}}\t{{.Health}}" \
             >> ci-diagnostics/compose-status.txt 2>&1 || true
 
-          echo "=== sirius-engine inspect ===" > ci-diagnostics/engine-inspect.json
-          docker inspect sirius-test-sirius-engine-1 >> ci-diagnostics/engine-inspect.json 2>&1 || true
-
-          for SVC in sirius-engine sirius-api sirius-ui sirius-postgres sirius-rabbitmq sirius-valkey; do
-            echo "--- $SVC logs (last 200 lines) ---" > "ci-diagnostics/${SVC}.log"
-            docker compose -f docker-compose.test.yml logs --tail=200 "$SVC" \
-              >> "ci-diagnostics/${SVC}.log" 2>&1 || true
+          for SVC in sirius-migrate sirius-engine sirius-api sirius-ui sirius-postgres sirius-rabbitmq sirius-valkey; do
+            echo "--- ${SVC} logs (last 200 lines) ---" > "ci-diagnostics/${SVC}.log"
+            docker logs --tail=200 "${SVC}" >> "ci-diagnostics/${SVC}.log" 2>&1 || true
           done
 
           echo "::group::Compose Status"
           cat ci-diagnostics/compose-status.txt
           echo "::endgroup::"
-          echo "::group::sirius-engine logs"
-          cat ci-diagnostics/sirius-engine.log
+          echo "::group::sirius-migrate logs"
+          cat ci-diagnostics/sirius-migrate.log
           echo "::endgroup::"
           echo "::group::sirius-api logs"
           cat ci-diagnostics/sirius-api.log
+          echo "::endgroup::"
+          echo "::group::sirius-engine logs"
+          cat ci-diagnostics/sirius-engine.log
           echo "::endgroup::"
 
       - name: Upload diagnostic artifacts
@@ -1097,10 +829,12 @@ jobs:
       - name: Cleanup test environment
         if: always()
         run: |
-          docker compose -f docker-compose.test.yml down --volumes --remove-orphans 2>/dev/null || true
-          [ -z "${CI_AGENT_TLS_DIR:-}" ] || rm -rf -- "$CI_AGENT_TLS_DIR"
+          docker compose -f docker-compose.yaml -f docker-compose.ci-test.yml down --volumes --remove-orphans 2>/dev/null || true
+          rm -f docker-compose.ci-test.yml .env secrets/sirius_api_key.txt secrets/grpc-server.crt secrets/grpc-server.key
 
+  # ─────────────────────────────────────────────────────────────────────────────
   # Local/fixture validation for core-manifest tooling (no GHCR required).
+  # ─────────────────────────────────────────────────────────────────────────────
   core-manifest-tests:
     name: Core Manifest Tests
     runs-on: ubuntu-latest
@@ -1113,26 +847,26 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.24"
 
       - name: Run core-manifest fixture suite
         run: |
           set -euo pipefail
           bash scripts/test-core-manifest.sh
 
-  # Immutable provenance snapshot for Community releases. Main/maintenance pushes only
-  # (never repository_dispatch). Write-once sha-<commit> tags + inventory artifact.
-  core-build-inventory:
-    name: Core Build Inventory
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Atomic multi-arch manifest publisher (non-PR only; gated on ALL builds + tests).
+  # Replaces the four premature merge-* jobs so :latest / :beta / :maintenance-1.2
+  # are NEVER updated unless every build, integration test, and manifest check passed.
+  # ─────────────────────────────────────────────────────────────────────────────
+  publish-manifests:
+    name: Publish Multi-Arch Manifests
     needs:
+      - detect-changes
       - build-ui
       - build-api
       - build-engine
       - build-infra
-      - merge-ui
-      - merge-api
-      - merge-engine
-      - merge-infra
       - test
       - core-manifest-tests
     runs-on: ubuntu-latest
@@ -1141,18 +875,157 @@ jobs:
       packages: write
     if: >
       always() &&
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/1.2.x') &&
+      github.event_name != 'pull_request' &&
+      needs.detect-changes.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.core-manifest-tests.result == 'success' &&
+      (needs.build-ui.result == 'success' || needs.build-ui.result == 'skipped') &&
+      (needs.build-api.result == 'success' || needs.build-api.result == 'skipped') &&
+      (needs.build-engine.result == 'success' || needs.build-engine.result == 'skipped') &&
+      (needs.build-infra.result == 'success' || needs.build-infra.result == 'skipped') &&
+      (
+        needs.build-ui.result == 'success' ||
+        needs.build-api.result == 'success' ||
+        needs.build-engine.result == 'success' ||
+        needs.build-infra.result == 'success'
+      )
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Generate publish targets
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PUBLISH_SHA_TAG="true"
+          CHANNEL_TAGS=""
+          PRIMARY_TAG="sha-${SOURCE_SHA}"
+
+          if [ "${EVENT_NAME}" = "repository_dispatch" ]; then
+            # Dispatch rebuilds advance mutable channel tags only and never mutate
+            # the immutable sha-<commit> snapshot for a commit already built on main.
+            PUBLISH_SHA_TAG="false"
+            CHANNEL_TAGS="latest beta"
+            PRIMARY_TAG="latest"
+          elif [ "${GIT_REF}" = "refs/heads/release/1.2.x" ]; then
+            CHANNEL_TAGS="maintenance-1.2"
+            PRIMARY_TAG="maintenance-1.2"
+          elif [ "${GIT_REF}" = "refs/heads/main" ]; then
+            CHANNEL_TAGS="latest beta"
+            PRIMARY_TAG="latest"
+          elif [ "${GIT_REF}" = "refs/heads/sirius-demo" ]; then
+            CHANNEL_TAGS="dev"
+            PRIMARY_TAG="dev"
+          else
+            # Release candidate / feature branches publish sha-<commit> only.
+            CHANNEL_TAGS=""
+            PRIMARY_TAG="sha-${SOURCE_SHA}"
+          fi
+
+          {
+            echo "image_tag=${PRIMARY_TAG}"
+            echo "publish_sha_tag=${PUBLISH_SHA_TAG}"
+            echo "channel_tags=${CHANNEL_TAGS}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Publish plan: primary=${PRIMARY_TAG} publish_sha_tag=${PUBLISH_SHA_TAG} channel_tags='${CHANNEL_TAGS}'"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.GHCR_PUSH_USER }}
+          password: ${{ secrets.GHCR_PUSH_TOKEN }}
+
+      - name: Atomically publish multi-arch manifests
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+          PUBLISH_SHA_TAG: ${{ steps.meta.outputs.publish_sha_tag }}
+          CHANNEL_TAGS: ${{ steps.meta.outputs.channel_tags }}
+          UI_BUILT: ${{ needs.build-ui.result }}
+          API_BUILT: ${{ needs.build-api.result }}
+          ENGINE_BUILT: ${{ needs.build-engine.result }}
+          INFRA_BUILT: ${{ needs.build-infra.result }}
+        run: |
+          set -euo pipefail
+          STAGING_TAG="sha-${SOURCE_SHA}"
+          IMAGES=()
+          [ "${UI_BUILT}" = "success" ] && IMAGES+=(sirius-ui)
+          [ "${API_BUILT}" = "success" ] && IMAGES+=(sirius-api)
+          [ "${ENGINE_BUILT}" = "success" ] && IMAGES+=(sirius-engine)
+          if [ "${INFRA_BUILT}" = "success" ]; then
+            IMAGES+=(sirius-postgres sirius-rabbitmq sirius-valkey)
+          fi
+
+          [ "${#IMAGES[@]}" -gt 0 ] || { echo "::error::No built images to publish"; exit 1; }
+
+          echo "Phase 1: Verifying all amd64 and arm64 staging manifests exist before publishing..."
+          for img in "${IMAGES[@]}"; do
+            BASE="${REGISTRY}/${IMAGE_NAMESPACE}/${img}"
+            docker buildx imagetools inspect "${BASE}:${STAGING_TAG}-amd64" >/dev/null
+            docker buildx imagetools inspect "${BASE}:${STAGING_TAG}-arm64" >/dev/null
+            echo "  VERIFIED ${BASE}:${STAGING_TAG}-{amd64,arm64}"
+          done
+
+          echo "Phase 2: Creating multi-arch manifest indexes..."
+          for img in "${IMAGES[@]}"; do
+            BASE="${REGISTRY}/${IMAGE_NAMESPACE}/${img}"
+            TAG_FLAGS=()
+            if [ "${PUBLISH_SHA_TAG}" = "true" ]; then
+              TAG_FLAGS+=(-t "${BASE}:${STAGING_TAG}")
+            fi
+            for ch in ${CHANNEL_TAGS}; do
+              TAG_FLAGS+=(-t "${BASE}:${ch}")
+            done
+
+            docker buildx imagetools create \
+              "${TAG_FLAGS[@]}" \
+              "${BASE}:${STAGING_TAG}-amd64" \
+              "${BASE}:${STAGING_TAG}-arm64"
+
+            echo "  PUBLISHED ${BASE} -> ${TAG_FLAGS[*]}"
+          done
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Immutable provenance snapshot for Community releases.
+  # Runs on main / release/* pushes and workflow_dispatch (never repository_dispatch).
+  # Verifies write-once sha-<commit> tags + public compose smoke + uploads inventory.
+  # ─────────────────────────────────────────────────────────────────────────────
+  core-build-inventory:
+    name: Core Build Inventory
+    needs:
+      - build-ui
+      - build-api
+      - build-engine
+      - build-infra
+      - test
+      - core-manifest-tests
+      - publish-manifests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    if: >
+      always() &&
+      (
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/1.2.x' || startsWith(github.ref, 'refs/heads/release/'))) ||
+        github.event_name == 'workflow_dispatch'
+      ) &&
       needs.core-manifest-tests.result == 'success' &&
       needs.build-ui.result == 'success' &&
       needs.build-api.result == 'success' &&
       needs.build-engine.result == 'success' &&
       needs.build-infra.result == 'success' &&
-      needs.merge-ui.result == 'success' &&
-      needs.merge-api.result == 'success' &&
-      needs.merge-engine.result == 'success' &&
-      needs.merge-infra.result == 'success' &&
-      needs.test.result == 'success'
+      needs.test.result == 'success' &&
+      needs.publish-manifests.result == 'success'
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -1160,7 +1033,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.24"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -1172,7 +1045,7 @@ jobs:
           username: ${{ secrets.GHCR_PUSH_USER }}
           password: ${{ secrets.GHCR_PUSH_TOKEN }}
 
-      - name: Snapshot digests, write-once sha-* tags, smoke, write inventory
+      - name: Snapshot digests, verify write-once sha-* tags, smoke, write inventory
         env:
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
@@ -1184,7 +1057,7 @@ jobs:
           bash scripts/snapshot-core-build-inventory.sh \
             --commit "${SOURCE_COMMIT}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --source-tag "${{ github.ref == 'refs/heads/release/1.2.x' && 'maintenance-1.2' || 'latest' }}" \
+            --source-tag "sha-${SOURCE_COMMIT}" \
             --smoke 1 \
             --output "${GITHUB_WORKSPACE}/core-build-inventory.json"
 
@@ -1216,7 +1089,7 @@ jobs:
   dispatch-demo-deployment:
     name: Dispatch Demo Deployment (sirius-demo branch)
     runs-on: ubuntu-latest
-    needs: [detect-changes, build-ui, build-api, build-engine, test]
+    needs: [detect-changes, build-ui, build-api, build-engine, test, publish-manifests]
     if: >
       github.ref == 'refs/heads/sirius-demo' &&
       github.event_name == 'push' &&
@@ -1225,7 +1098,8 @@ jobs:
       (needs.build-ui.result == 'success' || needs.build-ui.result == 'skipped') &&
       (needs.build-api.result == 'success' || needs.build-api.result == 'skipped') &&
       (needs.build-engine.result == 'success' || needs.build-engine.result == 'skipped') &&
-      (needs.test.result == 'success' || needs.test.result == 'skipped')
+      (needs.test.result == 'success' || needs.test.result == 'skipped') &&
+      (needs.publish-manifests.result == 'success' || needs.publish-manifests.result == 'skipped')
     steps:
       - name: Dispatch to sirius-demo repository
         uses: peter-evans/repository-dispatch@v3
@@ -1249,7 +1123,7 @@ jobs:
   dispatch-demo-canary:
     name: Dispatch Demo Canary (main branch)
     runs-on: ubuntu-latest
-    needs: [detect-changes, build-ui, build-api, build-engine, test]
+    needs: [detect-changes, build-ui, build-api, build-engine, test, publish-manifests]
     if: >
       github.ref == 'refs/heads/main' &&
       github.event_name == 'push' &&
@@ -1258,7 +1132,8 @@ jobs:
       (needs.build-ui.result == 'success' || needs.build-ui.result == 'skipped') &&
       (needs.build-api.result == 'success' || needs.build-api.result == 'skipped') &&
       (needs.build-engine.result == 'success' || needs.build-engine.result == 'skipped') &&
-      (needs.test.result == 'success' || needs.test.result == 'skipped')
+      (needs.test.result == 'success' || needs.test.result == 'skipped') &&
+      (needs.publish-manifests.result == 'success' || needs.publish-manifests.result == 'skipped')
     steps:
       - name: Dispatch to sirius-demo repository (canary trigger)
         env:

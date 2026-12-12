@@ -10,5 +10,9 @@
   "34d8dee3abb733f9b9b291867c13d2bbe12a6a90": {
     "agent_protocol": "1.0.0",
     "agent_admission": "1.0.0"
+  },
+  "33730853e8a3767eecfef1022692e289ce1307de": {
+    "agent_protocol": "1.0.0",
+    "agent_admission": "1.0.0"
   }
 }

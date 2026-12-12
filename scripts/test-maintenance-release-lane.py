@@ -80,26 +80,87 @@ def check_concurrency_groups(work):
                 assert 'sirius_engine_changes=true' in flags, (source, flags)
     print('PASS per-ref build queues and informational component dispatches')
 
-blocks = re.findall(r'      - name: Generate image tag[^\n]*\n        id: meta\n(?:        env:\n(?:          [^\n]*\n)*)?        run: \|\n(.*?)(?=\n      - name:|\Z)', ci, re.S)
-assert len(blocks) == 8, len(blocks)
-blocks += re.findall(r'      - name: Determine image tag\n        id: tag\n        run: \|\n(.*?)(?=\n      - name:|\Z)', ci, re.S)
-assert len(blocks) == 9, len(blocks)
+staging_blocks = re.findall(r'      - name: Generate staging image tag[^\n]*\n        id: meta\n(?:        env:\n(?:          [^\n]*\n)*)?        run: \|\n(.*?)(?=\n      - name:|\Z)', ci, re.S)
+assert len(staging_blocks) == 4, len(staging_blocks)
+publish_blocks = re.findall(r'      - name: Generate publish targets\n        id: meta\n(?:        env:\n(?:          [^\n]*\n)*)?        run: \|\n(.*?)(?=\n      - name:|\Z)', ci, re.S)
+assert len(publish_blocks) == 1, len(publish_blocks)
+test_tag_blocks = re.findall(r'      - name: Determine staging image references\n        id: tag\n(?:        env:\n(?:          [^\n]*\n)*)?        run: \|\n(.*?)(?=\n      - name:|\Z)', ci, re.S)
+assert len(test_tag_blocks) == 1, len(test_tag_blocks)
+
 with tempfile.TemporaryDirectory(prefix='maintenance-lane-test-') as directory:
     work = Path(directory)
     check_concurrency_groups(work)
-    for branch, expected in [('main', 'latest'), ('release/1.2.x', 'maintenance-1.2')]:
-        for i, block in enumerate(blocks):
-            script = '\n'.join(line[10:] for line in block.rstrip().splitlines())
-            for key, value in {'github.event_name': 'push', 'github.ref': 'refs/heads/' + branch, 'github.event.number': '1'}.items():
-                script = script.replace('${{ ' + key + ' }}', value)
-            assert '${{' not in script
-            output = work / f'{i}.out'
+    sample_sha = 'a' * 40
+    # Verify all 4 build jobs push ONLY staging tags (never latest/beta/maintenance-1.2).
+    for i, block in enumerate(staging_blocks):
+        script = '\n'.join(line[10:] for line in block.rstrip().splitlines())
+        assert '${{' not in script, script
+        for event, expected_tag in [('push', f'sha-{sample_sha}'), ('pull_request', 'pr-42')]:
+            output = work / f'staging-{i}-{event}.out'
             output.write_text('')
-            subprocess.run(['bash', '-eu', '-c', script], check=True, env={**ENV, 'EVENT_NAME': 'push', 'GIT_REF': 'refs/heads/' + branch, 'PR_NUMBER': '1', 'GITHUB_OUTPUT': str(output)})
+            subprocess.run(
+                ['bash', '-eu', '-c', script],
+                check=True,
+                env={**ENV, 'EVENT_NAME': event, 'PR_NUMBER': '42', 'SOURCE_SHA': sample_sha, 'GITHUB_OUTPUT': str(output)},
+            )
             fields = dict(line.split('=', 1) for line in output.read_text().splitlines())
-            assert fields['image_tag'] == expected + ('-amd64' if i == 8 else ''), fields
-            if branch != 'main':
-                assert fields.get('also_tag_beta') != 'true', fields
+            assert fields['image_tag'] == expected_tag, (i, event, fields)
+
+    # Verify integration test pulls staging amd64 tag for built services and latest fallback for unchanged PR services.
+    test_script = '\n'.join(line[10:] for line in test_tag_blocks[0].rstrip().splitlines())
+    assert '${{' not in test_script, test_script
+    for event, expected_tag in [('push', f'sha-{sample_sha}-amd64'), ('pull_request', 'pr-42-amd64')]:
+        out_path = work / f'test-tag-{event}.out'
+        env_path = work / f'test-tag-{event}.env'
+        out_path.write_text('')
+        env_path.write_text('')
+        subprocess.run(
+            ['bash', '-eu', '-c', test_script],
+            check=True,
+            env={
+                **ENV,
+                'REGISTRY': 'ghcr.io',
+                'IMAGE_NAMESPACE': 'siriusscan',
+                'EVENT_NAME': event,
+                'PR_NUMBER': '42',
+                'SOURCE_SHA': sample_sha,
+                'UI_BUILT': 'success',
+                'API_BUILT': 'skipped',
+                'ENGINE_BUILT': 'success',
+                'INFRA_BUILT': 'skipped',
+                'GITHUB_OUTPUT': str(out_path),
+                'GITHUB_ENV': str(env_path),
+            },
+        )
+        out_fields = dict(line.split('=', 1) for line in out_path.read_text().splitlines())
+        env_fields = dict(line.split('=', 1) for line in env_path.read_text().splitlines())
+        assert out_fields['image_tag'] == expected_tag, out_fields
+        assert env_fields['SIRIUS_UI_IMAGE'] == f'ghcr.io/siriusscan/sirius-ui:{expected_tag}', env_fields
+        assert env_fields['SIRIUS_API_IMAGE'] == 'ghcr.io/siriusscan/sirius-api:latest', env_fields
+
+    # Verify atomic publish-manifests target tags for main, release/1.2.x, release/v1.3.0-rc, and dispatch.
+    pub_script = '\n'.join(line[10:] for line in publish_blocks[0].rstrip().splitlines())
+    assert '${{' not in pub_script, pub_script
+    for event, branch, expected_primary, expected_sha_flag, expected_channels in [
+        ('push', 'main', 'latest', 'true', 'latest beta'),
+        ('push', 'release/1.2.x', 'maintenance-1.2', 'true', 'maintenance-1.2'),
+        ('push', 'release/v1.3.0-rc', f'sha-{sample_sha}', 'true', ''),
+        ('repository_dispatch', 'main', 'latest', 'false', 'latest beta'),
+    ]:
+        output = work / f'pub-{event}-{branch.replace("/", "_")}.out'
+        output.write_text('')
+        subprocess.run(
+            ['bash', '-eu', '-c', pub_script],
+            check=True,
+            env={**ENV, 'EVENT_NAME': event, 'GIT_REF': 'refs/heads/' + branch, 'SOURCE_SHA': sample_sha, 'GITHUB_OUTPUT': str(output)},
+        )
+        fields = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        assert fields['image_tag'] == expected_primary, (event, branch, fields)
+        assert fields['publish_sha_tag'] == expected_sha_flag, (event, branch, fields)
+        assert fields['channel_tags'] == expected_channels, (event, branch, fields)
+        if branch != 'main':
+            assert 'beta' not in fields['channel_tags'].split(), fields
+            assert 'latest' not in fields['channel_tags'].split(), fields
     selector = publish.split('          SOURCE_BRANCH=main\n', 1)[1].split('          RELEASE_STATE=', 1)[0]
     selector = 'SOURCE_BRANCH=main\n' + '\n'.join(line[10:] for line in selector.rstrip().splitlines()) + '\nprintf "%s\\n" "$SOURCE_BRANCH"\n'
     def git(*args):

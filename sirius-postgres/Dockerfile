@@ -3,13 +3,18 @@
 # Build system-monitor in-image so the postgres container is self-contained.
 FROM golang:1.24-alpine AS go-binaries
 
-ARG APP_SYSTEM_MONITOR_COMMIT_SHA=abbeea729b909a239a376806f5b3541bc3b585bc
+ENV GOPROXY=https://proxy.golang.org,direct
+ENV GOWORK=off
+
+ARG APP_SYSTEM_MONITOR_COMMIT_SHA=e1da594571c1282eafd2e4fb6c1fdb671fc497d9
 RUN apk add --no-cache git ca-certificates tzdata && \
     git clone https://github.com/SiriusScan/app-system-monitor.git /tmp/system-monitor && \
     cd /tmp/system-monitor && \
     git checkout ${APP_SYSTEM_MONITOR_COMMIT_SHA} && \
     go mod download && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /usr/local/bin/system-monitor main.go && \
+    git diff --exit-code -- go.mod go.sum && \
+    CGO_ENABLED=0 GOOS=linux go build -mod=readonly -ldflags="-w -s" -o /usr/local/bin/system-monitor main.go && \
+    git diff --exit-code -- go.mod go.sum && \
     rm -rf /tmp/system-monitor
 
 FROM postgres:15-alpine
@@ -23,8 +28,12 @@ RUN cat <<'EOF' > /usr/local/bin/start-with-monitor.sh
 #!/bin/sh
 set -eu
 
+# Clear stale reconciliation sentinel before starting PostgreSQL
+rm -f /tmp/pg-reconciled
+
 shutdown_handler() {
     echo "Received signal, forwarding to PostgreSQL..."
+    rm -f /tmp/pg-reconciled
     if [ -n "${POSTGRES_PID:-}" ]; then
         kill -TERM "$POSTGRES_PID" 2>/dev/null || true
         wait "$POSTGRES_PID" 2>/dev/null || true
@@ -69,6 +78,9 @@ if [ -n "${POSTGRES_PASSWORD:-}" ]; then
     echo "PostgreSQL password reconciliation verified."
 fi
 
+# Mark reconciliation complete so healthcheck only reports healthy once credentials match
+touch /tmp/pg-reconciled
+
 echo "Starting system monitor..."
 CONTAINER_NAME=sirius-postgres /usr/local/bin/system-monitor >> /tmp/system-monitor.log 2>&1 &
 
@@ -79,13 +91,14 @@ RUN sed -i 's/\r$//' /usr/local/bin/start-with-monitor.sh && \
     chmod +x /usr/local/bin/start-with-monitor.sh
 RUN test -x /usr/local/bin/start-with-monitor.sh && /bin/sh -n /usr/local/bin/start-with-monitor.sh
 
-# Healthcheck script — uses pg_isready which needs no password and avoids
-# Docker Compose $$ escaping issues across platforms.
+# Healthcheck script — waits for password reconciliation sentinel then uses pg_isready,
+# avoiding Docker Compose $$ escaping issues across platforms.
 RUN cat <<'EOF' > /usr/local/bin/pg-healthcheck.sh
 #!/bin/sh
+[ -f /tmp/pg-reconciled ] || exit 1
 exec pg_isready -h 127.0.0.1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-sirius}"
 EOF
-RUN chmod +x /usr/local/bin/pg-healthcheck.sh
+RUN chmod +x /usr/local/bin/pg-healthcheck.sh && /bin/sh -n /usr/local/bin/pg-healthcheck.sh
 
 ENV VALKEY_HOST=sirius-valkey
 ENV VALKEY_PORT=6379

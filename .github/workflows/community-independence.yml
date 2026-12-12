@@ -5,7 +5,7 @@ name: Community Independence
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "release/*"]
   schedule:
     - cron: "17 11 * * 1"
   workflow_dispatch:
@@ -30,7 +30,23 @@ jobs:
       - name: Setup Go (validator tooling)
         uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
         with:
-          go-version: "1.22"
+          go-version: "1.24"
+
+      - name: Resolve latest public release tag (anonymous, with fallback)
+        id: release_tag
+        env:
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+          DOCKER_AUTH_CONFIG: ""
+        run: |
+          set -euo pipefail
+          FALLBACK_TAG="v1.1.0"
+          RELEASE_TAG="$(curl -fsSL https://api.github.com/repos/SiriusScan/Sirius/releases/latest 2>/dev/null | jq -r 'select((.assets // []) | any(.name == "core-manifest.yaml")) | .tag_name // empty' || true)"
+          if ! printf '%s' "${RELEASE_TAG}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            RELEASE_TAG="${FALLBACK_TAG}"
+          fi
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Using public release tag: ${RELEASE_TAG}"
 
       - name: Contract tests (no private credentials)
         env:
@@ -48,24 +64,26 @@ jobs:
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
           DOCKER_AUTH_CONFIG: ""
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
-          bash scripts/community-independence/scan.sh --mode source --tag v1.1.0
+          bash scripts/community-independence/scan.sh --mode source --tag "${RELEASE_TAG}"
 
       - name: Public compose/config independence
         env:
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
           DOCKER_AUTH_CONFIG: ""
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
           empty_dock="$(mktemp -d)"
           export DOCKER_CONFIG="${empty_dock}"
           echo "DOCKER_CONFIG=${DOCKER_CONFIG} (empty)"
-          bash scripts/community-independence/scan.sh --mode compose --tag v1.1.0
+          bash scripts/community-independence/scan.sh --mode compose --tag "${RELEASE_TAG}"
 
   public-release-scan:
-    name: Public v1.1.0 release leakage scan
+    name: Public latest release leakage scan
     if: >
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
@@ -80,16 +98,33 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
         with:
-          go-version: "1.22"
+          go-version: "1.24"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 
-      - name: Anonymous public v1.1.0 source + SBOM + image scan
+      - name: Resolve latest public release tag (anonymous, with fallback)
+        id: release_tag
         env:
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
           DOCKER_AUTH_CONFIG: ""
+        run: |
+          set -euo pipefail
+          FALLBACK_TAG="v1.1.0"
+          RELEASE_TAG="$(curl -fsSL https://api.github.com/repos/SiriusScan/Sirius/releases/latest 2>/dev/null | jq -r 'select((.assets // []) | any(.name == "core-manifest.yaml")) | .tag_name // empty' || true)"
+          if ! printf '%s' "${RELEASE_TAG}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            RELEASE_TAG="${FALLBACK_TAG}"
+          fi
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved public release tag: ${RELEASE_TAG}"
+
+      - name: Anonymous public release source + SBOM + image scan
+        env:
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+          DOCKER_AUTH_CONFIG: ""
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
           empty_dock="$(mktemp -d)"
@@ -99,17 +134,17 @@ jobs:
           echo "GITHUB_TOKEN empty=$([ -z "${GITHUB_TOKEN}" ] && echo yes || echo no)"
           out="$(mktemp -d)"
           bash scripts/community-independence/download_public_release.sh \
-            --tag v1.1.0 \
+            --tag "${RELEASE_TAG}" \
             --out-dir "${out}"
           bash scripts/community-independence/scan.sh \
             --mode release-archive \
             --archive "${out}/source.tar.gz"
           bash scripts/community-independence/scan.sh \
             --mode sbom \
-            --tag v1.1.0 \
+            --tag "${RELEASE_TAG}" \
             --sbom-dir "${out}/assets"
           bash scripts/validate-core-manifest.sh \
-            --expect-tag v1.1.0 \
+            --expect-tag "${RELEASE_TAG}" \
             --skip-dockerfile-pins \
             "${out}/assets/core-manifest.yaml"
           bash scripts/community-independence/scan.sh \
@@ -117,14 +152,14 @@ jobs:
             --manifest "${out}/assets/core-manifest.yaml"
           bash scripts/community-independence/scan.sh \
             --mode compose \
-            --tag v1.1.0
+            --tag "${RELEASE_TAG}"
 
-      - name: Public Compose smoke (v1.1.0, where feasible)
+      - name: Public Compose smoke (resolved SemVer release tag)
         env:
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
           DOCKER_AUTH_CONFIG: ""
-          IMAGE_TAG: v1.1.0
+          IMAGE_TAG: ${{ steps.release_tag.outputs.tag }}
           KEEP_PUBLIC_STACK_RUNNING: "0"
         run: |
           set -euo pipefail
@@ -132,4 +167,4 @@ jobs:
           export DOCKER_CONFIG="${empty_dock}"
           echo "DOCKER_CONFIG=${DOCKER_CONFIG} (empty)"
           # Reuse existing public-stack smoke; do not introduce a mutable latest path.
-          bash scripts/validate-public-compose-path.sh v1.1.0
+          bash scripts/validate-public-compose-path.sh "${IMAGE_TAG}"

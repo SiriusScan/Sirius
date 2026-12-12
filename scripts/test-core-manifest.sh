@@ -36,18 +36,17 @@ bash -n scripts/test-core-manifest.sh
 bash -n "${MOCK_INSPECT}"
 pass "shell syntax"
 
-echo "==> ci.yml merge jobs declare detect-changes dependency"
-for job in merge-ui merge-api merge-engine; do
-  # Extract the job block's needs line and require detect-changes.
-  block="$(awk -v j="${job}:" '
-    $0 ~ "^  " j {grab=1; next}
-    grab && $0 ~ /^  [a-zA-Z0-9_]+:/ {exit}
-    grab {print}
-  ' .github/workflows/ci.yml)"
-  printf '%s\n' "${block}" | grep -Eq 'needs:.*detect-changes' \
-    || fail "${job} must directly need detect-changes"
+echo "==> ci.yml atomic publish-manifests declares all build and test dependencies"
+publish_block="$(awk '
+  /^  publish-manifests:/ {grab=1; next}
+  grab && /^  [a-zA-Z0-9_-]+:/ {exit}
+  grab {print}
+' .github/workflows/ci.yml)"
+for dependency in detect-changes build-ui build-api build-engine build-infra test core-manifest-tests; do
+  printf '%s\n' "${publish_block}" | grep -Eq "^[[:space:]]*-[[:space:]]*${dependency}$" \
+    || fail "publish-manifests must directly need ${dependency}"
 done
-pass "merge jobs need detect-changes"
+pass "publish-manifests needs all build and test jobs"
 
 echo "==> release inventory requires commit-built images"
 inventory_block="$(awk '
@@ -56,8 +55,8 @@ inventory_block="$(awk '
   grab {print}
 ' .github/workflows/ci.yml)"
 grep -q "result == 'skipped'" <<<"${inventory_block}" \
-  && fail "core-build-inventory must not accept skipped build or merge jobs"
-for dependency in build-ui build-api build-engine build-infra merge-ui merge-api merge-engine merge-infra test; do
+  && fail "core-build-inventory must not accept skipped build or publish jobs"
+for dependency in build-ui build-api build-engine build-infra test core-manifest-tests publish-manifests; do
   grep -q "needs.${dependency}.result == 'success'" <<<"${inventory_block}" \
     || fail "core-build-inventory must require ${dependency} success"
 done
@@ -103,10 +102,31 @@ GITHUB_OUTPUT="${TMP_OUT}" GITHUB_ENV="${TMP_ENV}" \
   APPLY_PIN=1 EMIT_CHANGES=1 bash scripts/ci-dispatch-allowlist.sh
 grep -Fxq "APP_SYSTEM_MONITOR_COMMIT_SHA=${DISPATCH_SHA}" "${TMP_ENV}" \
   || fail "expected system monitor dispatch to apply its pin"
+grep -Fxq "sirius_ui_changes=true" "${TMP_OUT}" \
+  || fail "expected system monitor dispatch to rebuild ui"
 grep -Fxq "sirius_api_changes=true" "${TMP_OUT}" \
   || fail "expected system monitor dispatch to rebuild api"
 grep -Fxq "sirius_engine_changes=true" "${TMP_OUT}" \
   || fail "expected system monitor dispatch to rebuild engine"
+grep -Fxq "sirius_infra_changes=true" "${TMP_OUT}" \
+  || fail "expected system monitor dispatch to rebuild infra"
+
+: > "${TMP_OUT}"
+: > "${TMP_ENV}"
+GITHUB_OUTPUT="${TMP_OUT}" GITHUB_ENV="${TMP_ENV}" \
+  SUBMODULE=SiriusScan/app-administrator COMMIT_SHA="${DISPATCH_SHA}" \
+  APPLY_PIN=1 EMIT_CHANGES=1 bash scripts/ci-dispatch-allowlist.sh
+grep -Fxq "APP_ADMINISTRATOR_COMMIT_SHA=${DISPATCH_SHA}" "${TMP_ENV}" \
+  || fail "expected administrator dispatch to apply its pin"
+grep -Fxq "sirius_ui_changes=true" "${TMP_OUT}" \
+  || fail "expected administrator dispatch to rebuild ui"
+grep -Fxq "sirius_api_changes=true" "${TMP_OUT}" \
+  || fail "expected administrator dispatch to rebuild api"
+grep -Fxq "sirius_engine_changes=true" "${TMP_OUT}" \
+  || fail "expected administrator dispatch to rebuild engine"
+if grep -Fxq "sirius_infra_changes=true" "${TMP_OUT}"; then
+  fail "administrator dispatch must not rebuild infra"
+fi
 : > "${TMP_OUT}"
 : > "${TMP_ENV}"
 : > "${TMP_SUMMARY}"
@@ -186,9 +206,9 @@ bash scripts/validate-core-manifest.sh --expect-tag v1.1.0 --expect-commit "${FA
 pass "validate structure"
 
 echo "==> verify scanner module and historical pingpp pin provenance"
-[ "$(jq -r '.component_dependencies["app-scanner"].pingpp_version' "${GENERATED}")" = "v0.0.0-20261125012228-a6e4289ccaf4" ] \
+[ "$(jq -r '.component_dependencies["app-scanner"].pingpp_version' "${GENERATED}")" = "v0.0.0-20261212013259-dfde490ccca2" ] \
   || fail "missing canonical pingpp dependency version"
-[ "$(jq -r '.component_pins.PINGPP_COMMIT_SHA' "${GENERATED}")" = "a6e4289ccaf46421257f418d3f4a8b30c76d863b" ] \
+[ "$(jq -r '.component_pins.PINGPP_COMMIT_SHA' "${GENERATED}")" = "dfde490ccca213f4a351894f0b227a075517bc7a" ] \
   || fail "missing canonical pingpp source commit"
 LEGACY_DF="${TMP_DIR}/Dockerfile.legacy-pingpp"
 sed 's/^ARG APP_SCANNER_COMMIT_SHA=.*/ARG APP_SCANNER_COMMIT_SHA=15e25fbeb2d54c26c4790330b3f5ada9e90b2f4e/' \

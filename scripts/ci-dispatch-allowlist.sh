@@ -84,7 +84,14 @@ fi
 if [ "${EMIT_CHANGES}" = "1" ]; then
   [ -n "${GITHUB_OUTPUT:-}" ] || die "GITHUB_OUTPUT is required when EMIT_CHANGES=1"
   case "${REPO_SHORT}" in
-    app-system-monitor|app-administrator)
+    app-system-monitor)
+      echo "sirius_ui_changes=true" >> "${GITHUB_OUTPUT}"
+      echo "sirius_api_changes=true" >> "${GITHUB_OUTPUT}"
+      echo "sirius_engine_changes=true" >> "${GITHUB_OUTPUT}"
+      echo "sirius_infra_changes=true" >> "${GITHUB_OUTPUT}"
+      ;;
+    app-administrator)
+      echo "sirius_ui_changes=true" >> "${GITHUB_OUTPUT}"
       echo "sirius_api_changes=true" >> "${GITHUB_OUTPUT}"
       echo "sirius_engine_changes=true" >> "${GITHUB_OUTPUT}"
       ;;

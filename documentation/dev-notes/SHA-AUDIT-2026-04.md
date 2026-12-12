@@ -314,6 +314,20 @@ inventory submissions as part of the network scan state. The deployment
 retains the scanner's Go SDK v0.0.36 and pingpp module locks. Core projects the
 summary in the scanner dashboard, exports and REST status.
 
+### December 2026 release follow-up (`v1.3.0`)
+
+All component pins, utility binary pins across all six Dockerfiles, `sirius-api/go.mod(.prod)`, `docker-compose.build.yaml`, core manifest metadata, and `.github/workflows/ci.yml` fallbacks are synchronized to the following immutable revisions:
+
+| Component | Pin / Version | Commit SHA | Notes |
+| --- | --- | --- | --- |
+| `go-api` | `v0.0.39` | `7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60` | Used by `sirius-api` (`go.mod` / `go.mod.prod`), `sirius-migrate`, `app-scanner`, and `app-terminal` sibling checkout. |
+| `app-scanner` | pinned SHA | `b0bf96e1b8b7e299ef301f1845cc5e9c5be8178a` | Locks `go-api v0.0.39`, `pingpp v0.0.0-20261212013259-dfde490ccca2` (`dfde490ccca213f4a351894f0b227a075517bc7a`), and `scribe v1.141.1` (`56492f041e5c951bdf7948109513287c4b02cf11`), all verified via `go version -m scanner` in `sirius-engine/Dockerfile`. |
+| `app-terminal` | pinned SHA | `bd77d90025015b674ca9478a5773615c96c8d3ea` | Built with `GOWORK=off -mod=readonly` and clean `go.mod`/`go.sum` guard. |
+| `sirius-scripts` (`SIRIUS_NSE_COMMIT_SHA`) | pinned SHA | `1afe2f9a4e0bae573c03192eb03e61b23ea90a05` | Curated NSE and Scribe module repository. |
+| `app-agent` | pinned SHA | `33730853e8a3767eecfef1022692e289ce1307de` | Retains `go-api v0.0.24`, protocol `1.0.0`, admission `1.0.0`; built with `GOWORK=off -mod=readonly`. |
+| `app-system-monitor` | pinned SHA | `e1da594571c1282eafd2e4fb6c1fdb671fc497d9` | Synchronized across all 6 Dockerfiles and all 4 CI build jobs (`build-ui`, `build-api`, `build-engine`, `build-infra`). |
+| `app-administrator` | pinned SHA | `b156de9ebfa79f74c776187ac29f1016e5397a80` | Now explicitly checked out and enforced across `sirius-engine`, `sirius-api`, `sirius-ui` Dockerfiles and CI build jobs. |
+
 ## Risk register
 
 - `**app-scanner` sed → source rewrite (Phase 2)** is the highest-risk

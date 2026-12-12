@@ -43,6 +43,12 @@
       "go_api_commit": "fe05fc09c64655246352e924c8858cc4e1e9da35",
       "pingpp_version": "v0.0.0-20261125012228-a6e4289ccaf4",
       "pingpp_commit": "a6e4289ccaf46421257f418d3f4a8b30c76d863b"
+    },
+    "b0bf96e1b8b7e299ef301f1845cc5e9c5be8178a": {
+      "go_api_version": "v0.0.39",
+      "go_api_commit": "7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60",
+      "pingpp_version": "v0.0.0-20261212013259-dfde490ccca2",
+      "pingpp_commit": "dfde490ccca213f4a351894f0b227a075517bc7a"
     }
   },
   "app-agent": {
@@ -57,6 +63,10 @@
     "34d8dee3abb733f9b9b291867c13d2bbe12a6a90": {
       "go_api_version": "v0.0.24",
       "go_api_commit": "2d98e281fd0a37c278e8122c1e5f7543c44ba4c7"
+    },
+    "33730853e8a3767eecfef1022692e289ce1307de": {
+      "go_api_version": "v0.0.24",
+      "go_api_commit": "2d98e281fd0a37c278e8122c1e5f7543c44ba4c7"
     }
   },
   "sdk_releases": {
@@ -68,6 +78,7 @@
     "v0.0.34": "06b0c2f072c012be92cd76e0dc34e4b7a4469f23",
     "v0.0.35": "bbcc77cbf8c43746f5678994981cbf2dfe931cb9",
     "v0.0.36": "fe05fc09c64655246352e924c8858cc4e1e9da35",
-    "v0.0.38": "18f26a4cacb098975791be91d13f2a88eca546b1"
+    "v0.0.38": "18f26a4cacb098975791be91d13f2a88eca546b1",
+    "v0.0.39": "7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60"
   }
 }

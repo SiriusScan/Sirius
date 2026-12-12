@@ -95,8 +95,8 @@ log ""
 run_step "sirius-postgres entrypoint contract" \
   "docker run --rm --entrypoint /bin/sh sirius-postgres:test -c 'test -x /usr/local/bin/start-with-monitor.sh'" || exit 1
 
-run_step "sirius-engine runtime binary contract (bash, nmap, rustscan, pwsh, psql)" \
-  "docker run --rm --entrypoint /bin/bash sirius-engine:runtime -c 'command -v bash >/dev/null && command -v nmap >/dev/null && command -v rustscan >/dev/null && command -v pwsh >/dev/null && command -v psql >/dev/null'" || exit 1
+run_step "sirius-engine runtime binary contract (bash, nmap, pwsh, psql, setcap)" \
+  "docker run --rm --entrypoint /bin/bash sirius-engine:runtime -c 'command -v bash >/dev/null && command -v nmap >/dev/null && command -v pwsh >/dev/null && command -v psql >/dev/null && command -v setcap >/dev/null'" || exit 1
 
 log ""
 log "${YELLOW}Phase 4: Docker Compose Validation${NC}"
@@ -105,6 +105,9 @@ log ""
 export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-test-postgres-password}"
 export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-test-nextauth-secret}"
 export INITIAL_ADMIN_PASSWORD="${INITIAL_ADMIN_PASSWORD:-test-admin-password}"
+export RABBITMQ_DEFAULT_USER="${RABBITMQ_DEFAULT_USER:-sirius}"
+export RABBITMQ_DEFAULT_PASS="${RABBITMQ_DEFAULT_PASS:-test-rabbitmq-password}"
+export RABBITMQ_URL="${RABBITMQ_URL:-amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@sirius-rabbitmq:5672/}"
 mkdir -p secrets
 printf '%s\n' "${SIRIUS_INTERNAL_API_KEY_TEST_VALUE:-test-api-key}" > secrets/sirius_api_key.txt
 

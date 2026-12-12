@@ -183,7 +183,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout Sirius repository
@@ -303,7 +303,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout Sirius repository
@@ -453,7 +453,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout Sirius repository
@@ -558,7 +558,7 @@ jobs:
       matrix:
         service: [sirius-postgres, sirius-rabbitmq, sirius-valkey]
         arch: ${{ github.event_name == 'pull_request' && fromJSON('["amd64"]') || fromJSON('["amd64","arm64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["ubuntu-24.04-arm"]') || (github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["sirius-build","x64-fast"]')) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout Sirius repository

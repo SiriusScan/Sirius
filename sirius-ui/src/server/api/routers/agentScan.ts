@@ -2,7 +2,10 @@ import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { TRPCError } from "@trpc/server";
 import { currentScanStore } from "~/server/currentScan";
-import { recordAgentDispatch } from "./agent-scan-dispatch";
+import {
+  recordAgentDispatch,
+  recordAgentDispatchTerminal,
+} from "./agent-scan-dispatch";
 import { handleSendMsg, waitForResponse } from "./queue";
 import { valkey } from "~/server/valkey";
 
@@ -192,6 +195,18 @@ export const agentScanRouter = createTRPCRouter({
             3600 // 1 hour TTL
           );
 
+          try {
+            await recordAgentDispatchTerminal(
+              currentScanStore,
+              input.scanId,
+              "completed"
+            );
+          } catch {
+            console.warn(
+              "[AgentScan] Could not finalize current scan after zero-agent skip"
+            );
+          }
+
           return {
             scanId: input.scanId,
             dispatchedAgents: [],
@@ -278,7 +293,11 @@ export const agentScanRouter = createTRPCRouter({
         // Dispatch has already happened. A projection failure cannot turn the
         // same request into a failed dispatch or justify issuing the work again.
         try {
-          await recordAgentDispatch(currentScanStore, input.scanId, dispatchedAgents);
+          if (dispatchedAgents.length > 0) {
+            await recordAgentDispatch(currentScanStore, input.scanId, dispatchedAgents);
+          } else {
+            await recordAgentDispatchTerminal(currentScanStore, input.scanId, "failed");
+          }
         } catch {
           console.warn("[AgentScan] Could not update current scan dispatch metadata");
         }

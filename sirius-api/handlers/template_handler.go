@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -238,7 +239,10 @@ func getTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 
 	template, err := getTemplateByID(ctx, kvStore, templateID)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
+		if errors.Is(err, store.ErrKeyNotFound) || strings.Contains(err.Error(), "not found") {
+			if fallback := lookupCoreScanProfileFallback(ctx, kvStore, templateID, time.Now()); fallback != nil {
+				return c.JSON(fallback)
+			}
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 				"error": fmt.Sprintf("Template '%s' not found", templateID),
 			})
@@ -249,6 +253,26 @@ func getTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 	}
 
 	return c.JSON(template)
+}
+
+func lookupCoreScanProfileFallback(ctx context.Context, kvStore store.KVStore, templateID string, now time.Time) *Template {
+	if !isCoreScanProfileID(templateID) {
+		return nil
+	}
+	var baselines []Template
+	for _, id := range []string{"quick", "high-risk", "all"} {
+		if base, err := getTemplateByID(ctx, kvStore, id); err == nil && base != nil {
+			baselines = append(baselines, *base)
+			break
+		}
+	}
+	for _, candidate := range mergeMissingCoreScanProfiles(baselines, now) {
+		if candidate.ID == templateID {
+			match := candidate
+			return &match
+		}
+	}
+	return nil
 }
 
 // CreateTemplate creates a new custom template
@@ -275,6 +299,11 @@ func createTemplate(c *fiber.Ctx, openStore func() (store.KVStore, error)) error
 	if err := validateTemplate(&template); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": err.Error(),
+		})
+	}
+	if isReservedSystemTemplateID(template.ID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Template ID '%s' is reserved for system templates", template.ID),
 		})
 	}
 

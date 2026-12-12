@@ -20,11 +20,11 @@ func main() {
 	// Initialize structured logging (reads LOG_LEVEL env var)
 	slogger.Init()
 
-	// Root service key is validated statelessly in middleware (file or env).
+	// Root service key is loaded from SIRIUS_API_KEY_FILE and validated statelessly in middleware.
 	// Valkey remains authoritative only for user-generated API keys.
 	serviceAPIKey, err := infraauth.LoadSiriusAPIKey()
 	if err != nil || strings.TrimSpace(serviceAPIKey) == "" {
-		slog.Error("internal API key is required for sirius-api startup (SIRIUS_API_KEY_FILE or SIRIUS_API_KEY)", "error", err)
+		slog.Error("internal API key is required for sirius-api startup (SIRIUS_API_KEY_FILE)", "error", err)
 		os.Exit(1)
 	}
 
@@ -136,6 +136,9 @@ func requestLoggerMiddleware() fiber.Handler {
 // isNoisyEndpoint returns true for endpoints that fire on a recurring polling
 // interval and would flood the logs at info level.
 func isNoisyEndpoint(method, path string) bool {
+	if method == "HEAD" && path == "/health" {
+		return true
+	}
 	if method != "GET" {
 		return false
 	}

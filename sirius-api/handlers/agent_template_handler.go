@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -110,7 +114,118 @@ func (t *AgentTemplateYAML) GetVersion() string {
 
 const (
 	agentTemplateSyncQueue = "agent.template.sync.jobs"
+	agentCommandQueue      = "agent_commands"
 )
+
+var agentTemplateIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// isValidAgentTemplateID strictly validates agent template identifiers against
+// path traversal, whitespace, and CLI flag injection.
+func isValidAgentTemplateID(id string) bool {
+	if !agentTemplateIDPattern.MatchString(id) {
+		return false
+	}
+	return !strings.Contains(id, "..")
+}
+
+func parseAgentTemplateIDParam(c *fiber.Ctx) (string, bool) {
+	raw := c.Params("id")
+	id, err := url.PathUnescape(raw)
+	if err != nil {
+		return "", false
+	}
+	if !isValidAgentTemplateID(id) {
+		return "", false
+	}
+	return id, true
+}
+
+// setYAMLInfoAuthor updates only info.author in the YAML document AST so all
+// other fields (detection.logic, info.vulnerability_id, info.cve, info.cwe,
+// info.references, info.risk_score, info.remediation, comments, and unknown
+// keys) survive unchanged.
+func setYAMLInfoAuthor(raw []byte, author string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("unmarshal yaml node: %w", err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil, fmt.Errorf("empty yaml document")
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("yaml root must be a mapping")
+	}
+
+	var infoNode *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Kind == yaml.ScalarNode && root.Content[i].Value == "info" {
+			infoNode = root.Content[i+1]
+			break
+		}
+	}
+
+	if infoNode == nil {
+		infoKey := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "info"}
+		infoNode = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, infoKey, infoNode)
+	} else if infoNode.Kind == yaml.ScalarNode && infoNode.Tag == "!!null" {
+		infoNode.Kind = yaml.MappingNode
+		infoNode.Tag = "!!map"
+		infoNode.Value = ""
+		infoNode.Content = nil
+	} else if infoNode.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("yaml info section must be a mapping")
+	}
+
+	updated := false
+	for i := 0; i+1 < len(infoNode.Content); i += 2 {
+		if infoNode.Content[i].Kind == yaml.ScalarNode && infoNode.Content[i].Value == "author" {
+			val := infoNode.Content[i+1]
+			val.Kind = yaml.ScalarNode
+			val.Tag = "!!str"
+			val.Value = author
+			val.Style = 0
+			val.Content = nil
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		infoNode.Content = append(
+			infoNode.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "author"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: author},
+		)
+	}
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		_ = enc.Close()
+		return nil, fmt.Errorf("encode yaml node: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return nil, fmt.Errorf("close yaml encoder: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// agentCommandTarget matches app-agent's server.CommandMessage.Target shape.
+type agentCommandTarget struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+// agentCommandMessage matches app-agent's server.CommandMessage contract on agent_commands.
+type agentCommandMessage struct {
+	Command   string             `json:"command"`
+	UserID    string             `json:"userId"`
+	Timestamp string             `json:"timestamp"`
+	Target    agentCommandTarget `json:"target"`
+	NoReply   bool               `json:"noReply,omitempty"`
+}
 
 // templateSyncJobMessage mirrors app-agent's server.SyncJobMessage. Used
 // to publish notify_agents requests on agent.template.sync.jobs.
@@ -351,6 +466,14 @@ func GetAgentTemplate(c *fiber.Ctx) error {
 
 // UploadAgentTemplate uploads a new custom template
 func UploadAgentTemplate(c *fiber.Ctx) error {
+	return uploadAgentTemplate(c, store.NewValkeyStore, publishNotifyAgents)
+}
+
+func uploadAgentTemplate(
+	c *fiber.Ctx,
+	openStore func() (store.KVStore, error),
+	notifyAgents func(templateID, triggeredBy string) error,
+) error {
 	ctx := context.Background()
 
 	type UploadRequest struct {
@@ -380,15 +503,23 @@ func UploadAgentTemplate(c *fiber.Ctx) error {
 			"error": "Template missing required fields (id, info.name, info.severity)",
 		})
 	}
+	if !isValidAgentTemplateID(yamlTemplate.ID) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid template ID",
+		})
+	}
 
+	rawYAML := []byte(request.Content)
 	if request.Author != "" {
 		yamlTemplate.Info.Author = request.Author
-		updatedYAML, mErr := yaml.Marshal(yamlTemplate)
-		if mErr == nil {
-			request.Content = string(updatedYAML)
+		updatedYAML, mErr := setYAMLInfoAuthor(rawYAML, request.Author)
+		if mErr != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Failed to update template author in YAML",
+			})
 		}
+		rawYAML = updatedYAML
 	}
-	rawYAML := []byte(request.Content)
 
 	rec, checksum, err := buildTemplateRecord(&yamlTemplate, rawYAML, true, time.Time{})
 	if err != nil {
@@ -398,7 +529,7 @@ func UploadAgentTemplate(c *fiber.Ctx) error {
 		})
 	}
 
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to database",
@@ -413,8 +544,10 @@ func UploadAgentTemplate(c *fiber.Ctx) error {
 		})
 	}
 
-	if err := publishNotifyAgents(yamlTemplate.ID, "sirius-api"); err != nil {
-		slog.Warn("Failed to publish notify_agents", "id", yamlTemplate.ID, "error", err)
+	if notifyAgents != nil {
+		if err := notifyAgents(yamlTemplate.ID, "sirius-api"); err != nil {
+			slog.Warn("Failed to publish notify_agents", "id", yamlTemplate.ID, "error", err)
+		}
 	}
 
 	return c.JSON(fiber.Map{
@@ -471,16 +604,54 @@ func ValidateAgentTemplate(c *fiber.Ctx) error {
 
 // DeleteAgentTemplate deletes a custom template
 func DeleteAgentTemplate(c *fiber.Ctx) error {
-	ctx := context.Background()
-	templateID := c.Params("id")
+	return deleteAgentTemplate(c, store.NewValkeyStore, publishNotifyAgents)
+}
 
-	kvStore, err := store.NewValkeyStore()
+func deleteAgentTemplate(
+	c *fiber.Ctx,
+	openStore func() (store.KVStore, error),
+	notifyAgents func(templateID, triggeredBy string) error,
+) error {
+	ctx := context.Background()
+	templateID, ok := parseAgentTemplateIDParam(c)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid template ID",
+		})
+	}
+
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to database",
 		})
 	}
 	defer kvStore.Close()
+
+	existing, err := templates.ReadTemplate(ctx, kvStore, templateID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to read template",
+		})
+	}
+	if existing == nil {
+		existing, err = templates.ReadTemplateMeta(ctx, kvStore, templateID)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Failed to read template metadata",
+			})
+		}
+	}
+	if existing == nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Template not found",
+		})
+	}
+	if !existing.IsCustom {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "Cannot delete standard or repository template",
+		})
+	}
 
 	templateKey := templates.AgentTemplateKey(templateID, true)
 	metaKey := templates.AgentTemplateMetaKey(templateID)
@@ -495,8 +666,10 @@ func DeleteAgentTemplate(c *fiber.Ctx) error {
 		slog.Warn("Failed to delete template meta", "id", templateID, "error", err)
 	}
 
-	if err := publishNotifyAgents(templateID, "sirius-api"); err != nil {
-		slog.Warn("Failed to publish notify_agents on delete", "id", templateID, "error", err)
+	if notifyAgents != nil {
+		if err := notifyAgents(templateID, "sirius-api"); err != nil {
+			slog.Warn("Failed to publish notify_agents on delete", "id", templateID, "error", err)
+		}
 	}
 
 	return c.JSON(fiber.Map{
@@ -504,12 +677,26 @@ func DeleteAgentTemplate(c *fiber.Ctx) error {
 	})
 }
 
-// TestAgentTemplate runs a template on a specific agent
+// TestAgentTemplate runs a template on a specific agent (or all connected agents)
 func TestAgentTemplate(c *fiber.Ctx) error {
-	templateID := c.Params("id")
+	return testAgentTemplate(c, store.NewValkeyStore, queue.Send)
+}
+
+func testAgentTemplate(
+	c *fiber.Ctx,
+	openStore func() (store.KVStore, error),
+	sendQueue func(queueName, message string) error,
+) error {
+	templateID, ok := parseAgentTemplateIDParam(c)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid template ID",
+		})
+	}
 
 	type TestRequest struct {
-		AgentID string `json:"agentId"`
+		AgentID      string `json:"agentId"`
+		AgentIDSnake string `json:"agent_id"`
 	}
 
 	var request TestRequest
@@ -518,20 +705,23 @@ func TestAgentTemplate(c *fiber.Ctx) error {
 			"error": "Invalid request body",
 		})
 	}
-	request.AgentID = strings.TrimSpace(request.AgentID)
-	if request.AgentID == "" {
+	agentID := strings.TrimSpace(request.AgentID)
+	if agentID == "" {
+		agentID = strings.TrimSpace(request.AgentIDSnake)
+	}
+	if agentID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "agentId is required",
 		})
 	}
-	if len(request.AgentID) > 128 {
+	if len(agentID) > 128 {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "agentId is too long",
 		})
 	}
 
-	// Validate the requested agent is currently known/connected.
-	kvStore, err := store.NewValkeyStore()
+	// Validate the requested agent(s) against currently connected agents.
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to store",
@@ -541,6 +731,11 @@ func TestAgentTemplate(c *fiber.Ctx) error {
 
 	connectedAgentsResp, err := kvStore.GetValue(c.Context(), "connected_agents")
 	if err != nil {
+		if agentID == "all" && (errors.Is(err, store.ErrKeyNotFound) || strings.Contains(strings.ToLower(err.Error()), "not found")) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "No connected agents available",
+			})
+		}
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
 			"error": "No connected agents available",
 		})
@@ -553,40 +748,69 @@ func TestAgentTemplate(c *fiber.Ctx) error {
 		})
 	}
 
-	agentFound := false
-	for _, agentID := range connectedAgents {
-		if agentID == request.AgentID {
-			agentFound = true
-			break
+	availableAgents := make([]string, 0, len(connectedAgents))
+	seen := make(map[string]struct{}, len(connectedAgents))
+	for _, id := range connectedAgents {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
 		}
-	}
-	if !agentFound {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Requested agent is not connected",
-		})
-	}
-
-	// Send command to agent
-	message := map[string]interface{}{
-		"command":     fmt.Sprintf("internal:template-scan --template %s", templateID),
-		"template_id": templateID,
-		"agent_id":    request.AgentID,
-		"timestamp":   time.Now().Format(time.RFC3339),
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		availableAgents = append(availableAgents, id)
 	}
 
-	msgBytes, _ := json.Marshal(message)
-	agentQueue := fmt.Sprintf("agent.%s.commands", request.AgentID)
+	var targetAgents []string
+	if agentID == "all" {
+		if len(availableAgents) == 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "No connected agents available",
+			})
+		}
+		targetAgents = availableAgents
+	} else {
+		if _, found := seen[agentID]; !found {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Requested agent is not connected",
+			})
+		}
+		targetAgents = []string{agentID}
+	}
 
-	if err := queue.Send(agentQueue, string(msgBytes)); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to send test command",
-		})
+	command := fmt.Sprintf("internal:template-scan --template-id %s", templateID)
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	for _, targetID := range targetAgents {
+		msg := agentCommandMessage{
+			Command:   command,
+			UserID:    "system",
+			Timestamp: now,
+			Target: agentCommandTarget{
+				Type: "agent",
+				ID:   targetID,
+			},
+			NoReply: true,
+		}
+		msgBytes, err := json.Marshal(msg)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Failed to encode test command",
+			})
+		}
+		if err := sendQueue(agentCommandQueue, string(msgBytes)); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Failed to send test command",
+			})
+		}
 	}
 
 	return c.JSON(fiber.Map{
 		"message":     "Template test initiated",
-		"agent_id":    request.AgentID,
+		"agent_id":    agentID,
 		"template_id": templateID,
+		"agents":      targetAgents,
 	})
 }
 
@@ -597,11 +821,19 @@ func TestAgentTemplate(c *fiber.Ctx) error {
 // meta record are preserved so we never silently flip a built-in into
 // a custom one (or vice versa) just because someone hit Save.
 func UpdateAgentTemplate(c *fiber.Ctx) error {
+	return updateAgentTemplate(c, store.NewValkeyStore, publishNotifyAgents)
+}
+
+func updateAgentTemplate(
+	c *fiber.Ctx,
+	openStore func() (store.KVStore, error),
+	notifyAgents func(templateID, triggeredBy string) error,
+) error {
 	ctx := context.Background()
-	templateID := strings.TrimSpace(c.Params("id"))
-	if templateID == "" {
+	templateID, ok := parseAgentTemplateIDParam(c)
+	if !ok {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Template id is required",
+			"error": "Invalid template ID",
 		})
 	}
 
@@ -637,16 +869,19 @@ func UpdateAgentTemplate(c *fiber.Ctx) error {
 		})
 	}
 
+	rawYAML := []byte(request.Content)
 	if request.Author != "" {
 		yamlTemplate.Info.Author = request.Author
-		updatedYAML, mErr := yaml.Marshal(yamlTemplate)
-		if mErr == nil {
-			request.Content = string(updatedYAML)
+		updatedYAML, mErr := setYAMLInfoAuthor(rawYAML, request.Author)
+		if mErr != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Failed to update template author in YAML",
+			})
 		}
+		rawYAML = updatedYAML
 	}
-	rawYAML := []byte(request.Content)
 
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to connect to database",
@@ -679,8 +914,10 @@ func UpdateAgentTemplate(c *fiber.Ctx) error {
 		})
 	}
 
-	if err := publishNotifyAgents(templateID, "sirius-api"); err != nil {
-		slog.Warn("Failed to publish notify_agents", "id", templateID, "error", err)
+	if notifyAgents != nil {
+		if err := notifyAgents(templateID, "sirius-api"); err != nil {
+			slog.Warn("Failed to publish notify_agents", "id", templateID, "error", err)
+		}
 	}
 
 	return c.JSON(fiber.Map{

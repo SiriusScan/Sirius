@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -88,11 +89,35 @@ func projectScanStatus(scanResult map[string]any) ScanStatusResponse {
 	if id, ok := scanResult["id"].(string); ok {
 		response.ID = id
 	}
+	if targets, ok := scanResult["targets"].([]interface{}); ok {
+		for _, t := range targets {
+			switch v := t.(type) {
+			case string:
+				if s := strings.TrimSpace(v); s != "" {
+					response.Targets = append(response.Targets, s)
+				}
+			case map[string]interface{}:
+				for _, key := range []string{"value", "ip", "hostname"} {
+					if s, ok := v[key].(string); ok && strings.TrimSpace(s) != "" {
+						response.Targets = append(response.Targets, strings.TrimSpace(s))
+						break
+					}
+				}
+			}
+		}
+	}
 	if hosts, ok := scanResult["hosts"].([]interface{}); ok {
 		response.TotalHosts = len(hosts)
 		for _, h := range hosts {
-			if s, ok := h.(string); ok {
-				response.Hosts = append(response.Hosts, s)
+			switch v := h.(type) {
+			case string:
+				if s := strings.TrimSpace(v); s != "" {
+					response.Hosts = append(response.Hosts, s)
+				}
+			case map[string]interface{}:
+				if ip, ok := v["ip"].(string); ok && strings.TrimSpace(ip) != "" {
+					response.Hosts = append(response.Hosts, strings.TrimSpace(ip))
+				}
 			}
 		}
 	}
@@ -116,11 +141,15 @@ func projectScanStatus(scanResult map[string]any) ScanStatusResponse {
 // This is the Tier 3 last-resort: it deletes the currentScan key from ValKey
 // entirely, resetting the dashboard to an idle state. No RabbitMQ interaction.
 func ResetScanState(c *fiber.Ctx) error {
+	return resetScanState(c, store.NewValkeyStore)
+}
+
+func resetScanState(c *fiber.Ctx, openStore func() (store.KVStore, error)) error {
 	ctx := context.Background()
 
 	slog.Warn("Received scan state RESET request")
 
-	kvStore, err := store.NewValkeyStore()
+	kvStore, err := openStore()
 	if err != nil {
 		slog.Error("Failed to connect to ValKey", "error", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -132,10 +161,13 @@ func ResetScanState(c *fiber.Ctx) error {
 
 	// Delete the currentScan key entirely
 	if err := kvStore.DeleteValue(ctx, currentScanKey); err != nil {
-		// If key doesn't exist, that's fine
-		if !strings.Contains(err.Error(), "not found") {
-			slog.Warn("Failed to delete currentScan key", "error", err)
-			// Fall through - try to set it to empty state instead
+		// If key doesn't exist, that's fine (already idle)
+		if !errors.Is(err, store.ErrKeyNotFound) && !strings.Contains(strings.ToLower(err.Error()), "not found") {
+			slog.Error("Failed to delete currentScan key", "error", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"success": false,
+				"error":   "Failed to reset scan state",
+			})
 		}
 	}
 

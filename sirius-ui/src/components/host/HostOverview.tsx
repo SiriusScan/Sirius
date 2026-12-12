@@ -30,6 +30,7 @@ import { DashboardHeroCard } from "~/components/dashboard/DashboardHeroCard";
 import { VulnerabilitySeverityCardsHorizontal } from "~/components/VulnerabilitySeverityCards";
 import { SourceBadge } from "~/components/shared/SourceBadge";
 import { observedTimestamp } from "./hostFindings";
+import { onlyOpen } from "~/utils/portInventory";
 import type { HostPageData, DeduplicatedVulnerability, TabType } from "./types";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -163,8 +164,11 @@ export const HostOverview: React.FC<HostOverviewProps> = ({
     .sort((a, b) => (b.riskScore || 0) - (a.riskScore || 0))
     .slice(0, 5);
 
+  // Only ports a source recorded as open are counted or listed as open.
+  const openPorts = onlyOpen(host.ports);
+
   // Port service summary for hero card subtitle
-  const topServices = host.ports
+  const topServices = openPorts
     .filter((p) => p.service?.name)
     .map((p) => p.service!.name!)
     .filter((v, i, arr) => arr.indexOf(v) === i)
@@ -374,9 +378,9 @@ export const HostOverview: React.FC<HostOverviewProps> = ({
                 )}
               </div>
             </div>
-            {host.ports.length > 0 ? (
+            {openPorts.length > 0 ? (
               <div className="space-y-1.5">
-                {host.ports.slice(0, 8).map((port) => (
+                {openPorts.slice(0, 8).map((port) => (
                   <div
                     key={`${port.number}-${port.protocol}`}
                     className="flex items-center justify-between rounded border border-violet-500/5 bg-gray-800/30 px-3 py-1.5"
@@ -406,9 +410,9 @@ export const HostOverview: React.FC<HostOverviewProps> = ({
                     </div>
                   </div>
                 ))}
-                {host.ports.length > 8 && (
+                {openPorts.length > 8 && (
                   <div className="pt-1 text-center text-[11px] text-gray-500">
-                    +{host.ports.length - 8} more ports
+                    +{openPorts.length - 8} more open ports
                   </div>
                 )}
               </div>

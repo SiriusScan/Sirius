@@ -202,3 +202,27 @@ void test("attaches Scribe details to scribe snapshots and keeps informational c
   const plain = findings.find((f) => f.cve === "FIXTURE-2");
   assert.equal(plain?.observations[0]?.snapshot?.scribe, undefined);
 });
+
+test("long Scribe text appears once in source evidence with bounded previews", () => {
+  const text = "Summary\n" + "recorded observation ".repeat(50);
+  const [item] = normalizeHostFindings([row({
+    source: "scribe", Title: text, Description: text,
+    finding: { title: text, description: text, metadata: { evidence: text.trim() } },
+  })]);
+  assert.equal(item?.title, "Summary…");
+  assert.equal(item?.description, "Summary…");
+  assert.deepEqual(item?.observations[0]?.snapshot?.evidence, [
+    { label: "Evidence", text: text.trim() },
+  ]);
+});
+
+test("legacy review records keep full evidence without a source snapshot", () => {
+  const text = "legacy observation ".repeat(30).trim();
+  const [item] = normalizeHostFindings([
+    row({ VID: "SIRIUS-REVIEW-FIXTURE", Title: text, Description: text }),
+  ]);
+  assert.ok(item && item.description.length <= 180);
+  assert.deepEqual(item.observations[0]?.snapshot?.evidence, [
+    { label: "Recorded text", text },
+  ]);
+});

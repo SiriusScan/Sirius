@@ -9,6 +9,7 @@ import { Circle, ShieldAlert, ShieldCheck } from "lucide-react";
 
 import { cn } from "~/components/lib/utils";
 import { HostRowActions } from "~/components/HostRowActions";
+import { openPorts } from "~/utils/portInventory";
 
 // Helper for OS icons
 const OSIconSelector = ({ os }: { os: string }) => {
@@ -274,9 +275,9 @@ const SeverityDot = ({ host }: { host: EnvironmentTableData }) => {
   );
 };
 
-// Open Ports cell — renders count + top port badges
-const OpenPortsCell = ({ host }: { host: EnvironmentTableData }) => {
-  const ports = host.ports ?? [];
+// Open Ports cell — renders count + top port badges for ports recorded as open
+export const OpenPortsCell = ({ host }: { host: EnvironmentTableData }) => {
+  const ports = openPorts(host.ports);
   if (ports.length === 0) {
     return <span className="text-xs text-gray-500">—</span>;
   }
@@ -288,9 +289,10 @@ const OpenPortsCell = ({ host }: { host: EnvironmentTableData }) => {
     <div className="flex items-center gap-1.5">
       <span className="text-sm font-medium text-gray-300">{ports.length}</span>
       <div className="flex gap-1">
-        {top3.map((p, i) => (
+        {top3.map((p) => (
           <span
-            key={i}
+            key={`${p.number}/${p.protocol}`}
+            title={[`${p.number}/${p.protocol}`, p.service_name, p.service_version].filter(Boolean).join(" ")}
             className="inline-flex items-center rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
           >
             {p.number}
@@ -341,7 +343,7 @@ export const columns = [
   }),
 
   // Open Ports column
-  columnHelper.accessor((row) => row.ports?.length ?? 0, {
+  columnHelper.accessor((row) => openPorts(row.ports).length, {
     id: "openPorts",
     header: "Open Ports",
     cell: ({ row }) => <OpenPortsCell host={row.original} />,

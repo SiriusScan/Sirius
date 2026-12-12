@@ -15,22 +15,10 @@ import { DashboardHeroCard } from "~/components/dashboard/DashboardHeroCard";
 import { CriticalAlertBanner } from "~/components/dashboard/CriticalAlertBanner";
 import { DashboardSection } from "~/components/dashboard/DashboardGrid";
 import { CreateSnapshotButton } from "~/components/dashboard/CreateSnapshotButton";
-import {
-  VulnerabilityTrendChart,
-  VulnerabilityTrendChartSkeleton,
-} from "~/components/dashboard/VulnerabilityTrendChart";
-import {
-  TopVulnerableHostsWidget,
-  TopVulnerableHostsWidgetSkeleton,
-} from "~/components/dashboard/TopVulnerableHostsWidget";
-import {
-  SystemHealthMiniWidget,
-  SystemHealthMiniWidgetSkeleton,
-} from "~/components/dashboard/SystemHealthMiniWidget";
-import {
-  RecentActivityTimeline,
-  RecentActivityTimelineSkeleton,
-} from "~/components/dashboard/RecentActivityTimeline";
+import { VulnerabilityTrendChart } from "~/components/dashboard/VulnerabilityTrendChart";
+import { TopVulnerableHostsWidget } from "~/components/dashboard/TopVulnerableHostsWidget";
+import { SystemHealthMiniWidget } from "~/components/dashboard/SystemHealthMiniWidget";
+import { RecentActivityTimeline } from "~/components/dashboard/RecentActivityTimeline";
 import { VulnerabilitySeverityCardsHorizontal } from "~/components/VulnerabilitySeverityCards";
 
 // Hook
@@ -46,12 +34,7 @@ const Dashboard: NextPage = () => {
     return false;
   });
 
-  // Fetch dashboard data (no auto-refresh)
-  const { data, isLoading, error } = useDashboardData({
-    vulnerabilityRefetch: false,
-    hostRefetch: false,
-    agentRefetch: false,
-  });
+  const { hostCount, counts, loadingCounts, error } = useDashboardData();
 
   // Toggle system health visibility
   const toggleSystemHealth = useCallback(() => {
@@ -84,7 +67,7 @@ const Dashboard: NextPage = () => {
               <Target className="h-4 w-4 text-violet-400" />
               <div className="flex items-baseline gap-1.5">
                 <span className="text-sm font-semibold text-white">
-                  {data?.vulnerabilities.total || 0}
+                  {counts?.total ?? "—"}
                 </span>
                 <span className="text-xs text-violet-300/60">
                   vulnerabilities
@@ -97,7 +80,7 @@ const Dashboard: NextPage = () => {
               <AlertTriangle className="h-4 w-4 text-red-400" />
               <div className="flex items-baseline gap-1.5">
                 <span className="text-sm font-semibold text-red-400">
-                  {data?.vulnerabilities.critical || 0}
+                  {counts?.critical ?? "—"}
                 </span>
                 <span className="text-xs text-violet-300/60">critical</span>
               </div>
@@ -108,7 +91,7 @@ const Dashboard: NextPage = () => {
               <Server className="h-4 w-4 text-violet-400" />
               <div className="flex items-baseline gap-1.5">
                 <span className="text-sm font-semibold text-white">
-                  {data?.hosts.online || 0}/{data?.hosts.total || 0}
+                  {hostCount ?? "—"}
                 </span>
                 <span className="text-xs text-violet-300/60">hosts</span>
               </div>
@@ -127,57 +110,46 @@ const Dashboard: NextPage = () => {
         )}
 
         {/* Critical Alert Banner */}
-        {data && data.vulnerabilities.critical > 0 && (
-          <CriticalAlertBanner criticalCount={data.vulnerabilities.critical} />
+        {counts && counts.critical > 0 && (
+          <CriticalAlertBanner criticalCount={counts.critical} />
         )}
 
         {/* Hero Metrics Row - Large, Dramatic Cards */}
         <div className="grid gap-6 md:grid-cols-3">
           <DashboardHeroCard
             title="Total Vulnerabilities"
-            value={data?.vulnerabilities.total || 0}
+            value={counts?.total ?? "—"}
             icon={Target}
-            trend={
-              data?.vulnerabilities.total
-                ? { value: "+12 this week", direction: "up" }
-                : undefined
-            }
             cta={{ label: "View All", href: "/vulnerabilities" }}
             variant="default"
           />
 
           <DashboardHeroCard
             title="Critical Issues"
-            value={data?.vulnerabilities.critical || 0}
+            value={counts?.critical ?? "—"}
             icon={AlertTriangle}
             subtitle={
-              data?.vulnerabilities.critical
+              !counts ? undefined : counts.critical
                 ? "⚠️ Action Required"
                 : "✓ No Critical Issues"
             }
             cta={
-              data?.vulnerabilities.critical
+              counts?.critical
                 ? {
                     label: "Fix Now",
                     href: "/vulnerabilities?severity=CRITICAL",
                   }
                 : undefined
             }
-            variant={data?.vulnerabilities.critical ? "critical" : "success"}
+            variant={!counts ? "default" : counts.critical ? "critical" : "success"}
           />
 
           <DashboardHeroCard
-            title="Active Hosts"
-            value={`${data?.hosts.online || 0} / ${data?.hosts.total || 0}`}
+            title="Discovered Hosts"
+            value={hostCount ?? "—"}
             icon={Server}
-            subtitle={
-              data?.hosts.total
-                ? `${Math.round(
-                    ((data?.hosts.online || 0) / data.hosts.total) * 100
-                  )}% online`
-                : "No hosts discovered"
-            }
-            cta={{ label: "View Hosts", href: "/host" }}
+            subtitle={hostCount === 0 ? "No hosts discovered" : undefined}
+            cta={{ label: "View Hosts", href: "/environment" }}
             variant="default"
           />
         </div>
@@ -194,10 +166,12 @@ const Dashboard: NextPage = () => {
                   Vulnerability Breakdown by Severity
                 </h2>
               </div>
-              {data ? (
+              {counts ? (
                 <VulnerabilitySeverityCardsHorizontal
-                  counts={data.vulnerabilities}
+                  counts={counts}
                 />
+              ) : !loadingCounts ? (
+                <p>Vulnerability counts unavailable</p>
               ) : (
                 <div className="flex justify-center gap-4">
                   {[...Array(5)].map((_, i) => (
@@ -214,17 +188,17 @@ const Dashboard: NextPage = () => {
             <DashboardCard
               title="Vulnerability Trends"
               icon={<Activity className="h-4 w-4 text-violet-400" />}
-              loading={isLoading}
+              loading={loadingCounts}
               className="border-violet-500/20 bg-gray-900/50 backdrop-blur-sm"
               actions={<CreateSnapshotButton />}
             >
-              {data ? (
+              {counts ? (
                 <VulnerabilityTrendChart
-                  currentCounts={data.vulnerabilities}
+                  currentCounts={counts}
                   height={400}
                 />
               ) : (
-                <VulnerabilityTrendChartSkeleton height={400} />
+                <p>Vulnerability counts unavailable</p>
               )}
             </DashboardCard>
           </div>
@@ -234,14 +208,9 @@ const Dashboard: NextPage = () => {
             <DashboardCard
               title="Most Vulnerable Hosts"
               icon={<Server className="h-4 w-4 text-violet-400" />}
-              loading={isLoading}
               className="border-violet-500/20 bg-gray-900/50 backdrop-blur-sm"
             >
-              {!isLoading ? (
-                <TopVulnerableHostsWidget height={180} limit={5} />
-              ) : (
-                <TopVulnerableHostsWidgetSkeleton height={180} />
-              )}
+              <TopVulnerableHostsWidget height={180} limit={5} />
             </DashboardCard>
           </div>
         </div>
@@ -265,11 +234,7 @@ const Dashboard: NextPage = () => {
 
           {showSystemHealth && (
             <div className="mt-4 duration-300 animate-in fade-in-50">
-              {!isLoading ? (
-                <SystemHealthMiniWidget />
-              ) : (
-                <SystemHealthMiniWidgetSkeleton />
-              )}
+              <SystemHealthMiniWidget />
             </div>
           )}
         </DashboardSection>
@@ -281,19 +246,9 @@ const Dashboard: NextPage = () => {
             <DashboardCard
               title="Recent Security Events"
               icon={<Activity className="h-4 w-4 text-violet-400" />}
-              loading={isLoading}
               className="border-violet-500/20 bg-gray-900/50 backdrop-blur-sm"
             >
-              {data ? (
-                <RecentActivityTimeline
-                  vulnerabilityCount={data.vulnerabilities.total}
-                  hostCount={data.hosts.total}
-                  agentCount={data.agents.total}
-                  limit={10}
-                />
-              ) : (
-                <RecentActivityTimelineSkeleton />
-              )}
+              <RecentActivityTimeline limit={10} />
             </DashboardCard>
           </div>
 
@@ -320,7 +275,7 @@ const Dashboard: NextPage = () => {
                   icon={<Server className="h-5 w-5" />}
                   title="View All Hosts"
                   description="Browse discovered hosts"
-                  onClick={() => router.push("/host")}
+                  onClick={() => router.push("/environment")}
                 />
                 <ActionButton
                   icon={

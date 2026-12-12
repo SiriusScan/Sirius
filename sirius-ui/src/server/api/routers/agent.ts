@@ -1,3 +1,4 @@
+import { readAgentList } from "../shared/agentList";
 import { z } from "zod";
 import {
   createTRPCRouter,
@@ -26,44 +27,17 @@ export const agentRouter = createTRPCRouter({
   // Get list of agents with their associated host information
   listAgentsWithHosts: protectedProcedure.query(async ({ ctx }) => {
     try {
-      let connectedAgentIds: string[] = [];
-      try {
-        let shouldFallbackToRabbitMq = true;
-
-        // Primary path: Valkey connected_agents written by the Sirius engine.
-        const valkeyResult = await valkey.get("connected_agents");
-        if (valkeyResult !== null) {
-          const parsed = JSON.parse(valkeyResult);
-          if (Array.isArray(parsed)) {
-            connectedAgentIds = parsed as string[];
-            shouldFallbackToRabbitMq = false;
-          }
-        }
-
-        // Fallback: RabbitMQ legacy list_agents path when Valkey state is missing.
-        if (shouldFallbackToRabbitMq) {
-          const message = JSON.stringify({
-            action: "list_agents",
-            userId: ctx.session.user.id,
-            timestamp: new Date().toISOString(),
-          });
-
-          await handleSendMsg("agent_commands", message);
-          const response = await waitForResponse("agent_response");
-
-          connectedAgentIds = JSON.parse(response);
-          if (!Array.isArray(connectedAgentIds)) {
-            console.error(
-              "[Agent] Invalid agent list response format:",
-              response
-            );
-            connectedAgentIds = [];
-          }
-        }
-      } catch (error) {
-        console.error("[Agent] Failed to parse agent list response:", error);
-        connectedAgentIds = [];
-      }
+      const cached = await valkey.get("connected_agents");
+      const connectedAgentIds = await readAgentList(cached, async (timeoutMs) => {
+        const message = JSON.stringify({
+          action: "list_agents",
+          userId: ctx.session.user.id,
+          timestamp: new Date().toISOString(),
+        });
+        await handleSendMsg("agent_commands", message);
+        return waitForResponse("agent_response", timeoutMs);
+      });
+      if (connectedAgentIds.length === 0) return [];
 
       // Now get host information for these agents
       const agentsWithHosts: AgentWithHost[] = [];

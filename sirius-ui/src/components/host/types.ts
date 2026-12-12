@@ -134,13 +134,13 @@ export interface HostPageData {
   sources: string[];
   /** Deduplicated vulnerabilities across all sources */
   vulnerabilities: DeduplicatedVulnerability[];
-  /** Deduplicated ports across all sources */
+  /** Ports deduplicated by number + protocol across sources, every recorded state */
   ports: DeduplicatedPort[];
   /** Vulnerability counts by severity */
   severityCounts: SeverityCounts;
   /** Total vulnerability count */
   vulnerabilityCount: number;
-  /** Total port count */
+  /** Count of ports recorded as open by at least one source */
   portCount: number;
   /** Raw notes from the API */
   notes?: string | null;

@@ -11,7 +11,7 @@ import (
 
 	"github.com/SiriusScan/go-api/sirius/snapshot"
 	"github.com/SiriusScan/go-api/sirius/store"
-	"github.com/SiriusScan/sirius-api/handlers"
+	"github.com/SiriusScan/sirius-api/routes"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -33,7 +33,7 @@ func TestSnapshotAPICreate(t *testing.T) {
 	t.Log("\n🔍 Testing snapshot creation via API...")
 
 	app := fiber.New()
-	app.Post("/api/v1/statistics/vulnerability-snapshot", handlers.CreateSnapshot)
+	(&routes.SnapshotRouteSetter{}).SetupRoutes(app)
 
 	req := httptest.NewRequest("POST", "/api/v1/statistics/vulnerability-snapshot", nil)
 	req.Header.Set("Content-Type", "application/json")
@@ -67,7 +67,7 @@ func TestSnapshotAPIList(t *testing.T) {
 	t.Log("\n🔍 Testing snapshot listing via API...")
 
 	app := fiber.New()
-	app.Get("/api/v1/statistics/vulnerability-snapshots", handlers.ListSnapshots)
+	(&routes.SnapshotRouteSetter{}).SetupRoutes(app)
 
 	req := httptest.NewRequest("GET", "/api/v1/statistics/vulnerability-snapshots", nil)
 
@@ -85,8 +85,8 @@ func TestSnapshotAPIList(t *testing.T) {
 		t.Fatalf("❌ Failed to decode response: %v", err)
 	}
 
-	if _, ok := result["available_dates"]; !ok {
-		t.Errorf("❌ Response missing 'available_dates' field")
+	if _, ok := result["available_snapshot_ids"]; !ok {
+		t.Errorf("❌ Response missing 'available_snapshot_ids' field")
 	}
 
 	t.Log("\n✅ Snapshot listing API test passed")
@@ -100,9 +100,9 @@ func TestSnapshotAPIGetTrends(t *testing.T) {
 	t.Log("\n🔍 Testing vulnerability trends API...")
 
 	app := fiber.New()
-	app.Get("/api/v1/statistics/vulnerability-trends", handlers.GetVulnerabilityTrends)
+	(&routes.SnapshotRouteSetter{}).SetupRoutes(app)
 
-	req := httptest.NewRequest("GET", "/api/v1/statistics/vulnerability-trends?days=7", nil)
+	req := httptest.NewRequest("GET", "/api/v1/statistics/vulnerability-trends?limit=3", nil)
 
 	resp, err := app.Test(req)
 	if err != nil {
@@ -122,8 +122,8 @@ func TestSnapshotAPIGetTrends(t *testing.T) {
 		t.Errorf("❌ Response missing 'snapshots' field")
 	}
 
-	if daysRequested, ok := result["days_requested"].(float64); !ok || daysRequested != 7 {
-		t.Errorf("❌ Unexpected days_requested: %v", result["days_requested"])
+	if limitRequested, ok := result["limit_requested"].(float64); !ok || limitRequested != 3 {
+		t.Errorf("❌ Unexpected limit_requested: %v", result["limit_requested"])
 	}
 
 	t.Log("\n✅ Vulnerability trends API test passed")
@@ -154,7 +154,7 @@ func TestSnapshotAPIGetSpecific(t *testing.T) {
 
 	// Now test the API endpoint
 	app := fiber.New()
-	app.Get("/api/v1/statistics/vulnerability-snapshot/:date", handlers.GetSnapshot)
+	(&routes.SnapshotRouteSetter{}).SetupRoutes(app)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/v1/statistics/vulnerability-snapshot/%s", date), nil)
 
@@ -179,28 +179,28 @@ func TestSnapshotAPIGetSpecific(t *testing.T) {
 	t.Log("\n✅ Get specific snapshot API test passed")
 }
 
-func TestSnapshotAPIBadDate(t *testing.T) {
+func TestSnapshotAPIMissingID(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	t.Log("\n🔍 Testing API with invalid date format...")
+	t.Log("\n🔍 Testing API with a missing snapshot...")
 
 	app := fiber.New()
-	app.Get("/api/v1/statistics/vulnerability-snapshot/:date", handlers.GetSnapshot)
+	(&routes.SnapshotRouteSetter{}).SetupRoutes(app)
 
-	req := httptest.NewRequest("GET", "/api/v1/statistics/vulnerability-snapshot/invalid-date", nil)
+	req := httptest.NewRequest("GET", "/api/v1/statistics/vulnerability-snapshot/missing-fixture", nil)
 
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("❌ Failed to make request: %v", err)
 	}
 
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("❌ Expected status 400 for invalid date, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("❌ Expected status 404 for missing snapshot, got %d", resp.StatusCode)
 	}
 
-	t.Log("\n✅ Bad date format API test passed")
+	t.Log("\n✅ Missing snapshot API test passed")
 }
 
 func TestSnapshotValkeyPersistence(t *testing.T) {

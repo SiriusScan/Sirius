@@ -189,6 +189,14 @@ jobs:
         run: npm ci
         working-directory: sirius-ui
 
+      - name: Test independent dashboard requests and finding display
+        run: npm run test:dashboard
+        working-directory: sirius-ui
+
+      - name: Test stored port counts and service labels
+        run: npm run test:port-inventory
+        working-directory: sirius-ui
+
       - name: Run network inventory UI and export fixtures
         run: npm run test:network-inventory
         working-directory: sirius-ui

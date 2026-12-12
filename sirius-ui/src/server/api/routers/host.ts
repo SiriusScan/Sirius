@@ -16,6 +16,7 @@ import {
   mockEnvironmentSummaryData,
 } from "~/utils/mock/mockHostData";
 import { type SourceCoverageStats } from "~/types/scanTypes";
+import { openPorts, type PortService } from "~/utils/portInventory";
 
 export type SiriusHost = {
   hid: string;
@@ -31,7 +32,7 @@ export type SiriusHost = {
   users?: User[];
 };
 
-type Port = {
+type Port = PortService & {
   number: number;
   protocol: string;
   state: string;
@@ -77,6 +78,7 @@ export interface EnvironmentTableData {
   groups: string[];
   tags: string[];
   vulnerabilities: Vulnerability[];
+  /** Unique ports (number + protocol) a source recorded as open. */
   ports?: Port[];
 }
 
@@ -338,7 +340,7 @@ export type VulnerabilityWithSource = {
   notes?: string;
 };
 
-export type PortWithSource = {
+export type PortWithSource = PortService & {
   ID: number;
   Number: number; // The actual port number (22, 80, 443, etc.)
   CreatedAt: string;
@@ -623,6 +625,7 @@ export const hostRouter = createTRPCRouter({
             tags: host.tags || [],
             // Make sure we have properly structured Vulnerability objects
             vulnerabilities: host.vulnerabilities || [],
+            ports: openPorts(host.ports),
           };
         }
       );
@@ -672,6 +675,7 @@ export const hostRouter = createTRPCRouter({
             vulnerabilities: host.vulnerabilities
               ? [...host.vulnerabilities]
               : [],
+            ports: openPorts(host.ports),
           };
         });
 
@@ -682,9 +686,11 @@ export const hostRouter = createTRPCRouter({
         return [];
       }
     } catch (error) {
-      // Handle the error accordingly
-      console.error("Error fetching hosts:", error);
-      return [];
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Unable to load hosts.",
+        cause: error,
+      });
     }
   }),
 

@@ -1,3 +1,4 @@
+import { findingPreview, isScribeRecord } from "~/utils/findingText";
 import { riskScoreToSeverity } from "~/utils/riskScoreCalculator";
 import { readScribeFindingDetails } from "~/utils/scribeModules";
 import type {
@@ -89,19 +90,39 @@ function readSnapshotReferences(value: unknown): string[] {
 }
 
 function readSnapshot(
-  finding: VulnerabilityWithSource["finding"],
+  row: VulnerabilityWithSource,
   source?: string,
 ): HostFindingSnapshot | undefined {
-  if (!finding) return undefined;
+  const { finding } = row;
   const scribe = readScribeFindingDetails(source, finding);
+  const compact = !!scribe || isScribeRecord(row.VID);
+  const evidence = readSnapshotEvidence(finding?.metadata?.evidence);
+
+  // Older Scribe records may repeat the same transcript in several fields.
+  function preview(raw: unknown, limit: number) {
+    const text = readText(raw);
+    if (!compact || !text || text.length <= limit) return text;
+    if (!evidence.some((item) => item.text === text)) {
+      evidence.push({ label: "Recorded text", text });
+    }
+    return findingPreview(text, limit);
+  }
+
+  const title = preview(finding?.title, 120);
+  const description = preview(finding?.description, 180);
+  if (compact) {
+    preview(row.Title, 120);
+    preview(row.Description, 180);
+  }
+  if (!finding && !evidence.length) return undefined;
   return {
     ...(scribe ? { scribe } : {}),
-    title: readText(finding.title),
-    description: readText(finding.description),
-    severity: readText(finding.severity),
-    remediation: readText(finding.remediation),
-    evidence: readSnapshotEvidence(finding.metadata?.evidence),
-    references: readSnapshotReferences(finding.metadata?.references),
+    title,
+    description,
+    severity: readText(finding?.severity),
+    remediation: readText(finding?.remediation),
+    evidence,
+    references: readSnapshotReferences(finding?.metadata?.references),
   };
 }
 
@@ -139,7 +160,7 @@ export function normalizeHostFindings(
           : undefined,
       serviceInfo: row.service_info?.trim() || undefined,
       notes: row.notes?.trim() || undefined,
-      snapshot: readSnapshot(row.finding, source),
+      snapshot: readSnapshot(row, source),
     };
 
     const bySource = findings.get(id) ?? new Map<string, Observation>();
@@ -160,11 +181,14 @@ export function normalizeHostFindings(
 
     const observations = ordered.map(({ evidence }) => evidence);
     const riskScore = latest.RiskScore;
+    const compact = observations[0]?.snapshot?.scribe || isScribeRecord(cve);
+    const title = readText(latest.Title);
+    const description = readText(latest.Description) ?? "No description available";
     normalized.push({
       cve,
       severity: severityLabels[riskScoreToSeverity(riskScore)] ?? "INFORMATIONAL",
-      description: latest.Description || "No description available",
-      title: latest.Title || undefined,
+      description: compact ? findingPreview(description) : description,
+      title: compact && title ? findingPreview(title, 120) : title,
       references: [],
       affectedHosts: ip ? [ip] : [],
       riskScore,

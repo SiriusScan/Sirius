@@ -14,9 +14,6 @@ interface ActivityEvent {
 }
 
 interface RecentActivityTimelineProps {
-  vulnerabilityCount?: number;
-  hostCount?: number;
-  agentCount?: number;
   className?: string;
   limit?: number;
 }
@@ -91,9 +88,6 @@ const formatTimestamp = (timestamp: Date): string => {
 const RecentActivityTimelineComponent: React.FC<
   RecentActivityTimelineProps
 > = ({
-  vulnerabilityCount = 0,
-  hostCount = 0,
-  agentCount = 0,
   className = "",
   limit = 10,
 }) => {

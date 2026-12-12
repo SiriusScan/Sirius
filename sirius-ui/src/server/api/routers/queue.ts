@@ -1,3 +1,4 @@
+import { createTimeoutMonitor } from "../shared/queueTimeouts";
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { z } from "zod";
@@ -63,7 +64,9 @@ export class QueueResponseTimeoutError extends Error {
   }
 }
 
-export async function waitForResponse(queue: string): Promise<string> {
+const repeatedTimeout = createTimeoutMonitor();
+
+export async function waitForResponse(queue: string, timeoutMs = 30000): Promise<string> {
   let connection: Connection | null = null;
   let channel: Channel | null = null;
 
@@ -87,8 +90,13 @@ export async function waitForResponse(queue: string): Promise<string> {
     // pair is called sequentially, so responses arrive in order.
     const responsePromise = new Promise<string>((resolve, reject) => {
       const timeout = setTimeout(() => {
+        if (repeatedTimeout(queue)) {
+          console.error("[Queue] Repeated QueueResponseTimeoutError", {
+            queue, threshold: 3, windowMs: 60000,
+          });
+        }
         reject(new QueueResponseTimeoutError());
-      }, 30000);
+      }, timeoutMs);
 
       if (!currentChannel) {
         clearTimeout(timeout);
@@ -103,6 +111,9 @@ export async function waitForResponse(queue: string): Promise<string> {
           currentChannel.ack(msg);
           resolve(content);
         }
+      }).catch((error) => {
+        clearTimeout(timeout);
+        reject(error);
       });
     });
 

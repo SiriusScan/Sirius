@@ -20,23 +20,25 @@ services:
     container_name: sirius-rabbitmq
     hostname: sirius-rabbitmq
     environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-sirius}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       VALKEY_HOST: ${VALKEY_HOST:-sirius-valkey}
       VALKEY_PORT: ${VALKEY_PORT:-6379}
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "${SIRIUS_INFRA_BIND_ADDR:-127.0.0.1}:5672:5672"
+      - "${SIRIUS_INFRA_BIND_ADDR:-127.0.0.1}:15672:15672"
     volumes:
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmqctl", "status"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 30s
       timeout: 15s
       retries: 5
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 768M
           cpus: "0.5"
         reservations:
           memory: 256M
@@ -55,7 +57,7 @@ services:
       VALKEY_HOST: ${VALKEY_HOST:-sirius-valkey}
       VALKEY_PORT: ${VALKEY_PORT:-6379}
     ports:
-      - "5432:5432"
+      - "${SIRIUS_INFRA_BIND_ADDR:-127.0.0.1}:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -82,7 +84,7 @@ services:
       VALKEY_HOST: ${VALKEY_HOST:-sirius-valkey}
       VALKEY_PORT: ${VALKEY_PORT:-6379}
     ports:
-      - "6379:6379"
+      - "${SIRIUS_INFRA_BIND_ADDR:-127.0.0.1}:6379:6379"
     volumes:
       - valkey_data:/data
     healthcheck:
@@ -110,10 +112,13 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
+    volumes:
+      - ui_auth_data:/app/prisma-data
     environment:
       - NODE_ENV=${NODE_ENV:-production}
       - SKIP_ENV_VALIDATION=${SKIP_ENV_VALIDATION:-1}
-      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
+      - UI_DATABASE_URL=${UI_DATABASE_URL:-file:/app/prisma-data/dev.db}
+      - DATABASE_URL=${DATABASE_URL:-}
       # UI auth settings
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:?NEXTAUTH_SECRET is required for sirius-ui. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
@@ -121,7 +126,7 @@ services:
       - SIRIUS_API_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
       - VALKEY_HOST=${VALKEY_HOST:-sirius-valkey}
       - VALKEY_PORT=${VALKEY_PORT:-6379}
-      - RABBITMQ_URL=${RABBITMQ_URL:-amqp://guest:guest@sirius-rabbitmq:5672/}
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required for sirius-ui. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       - NEXT_PUBLIC_SIRIUS_API_URL=${NEXT_PUBLIC_SIRIUS_API_URL:-http://localhost:9001}
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID:-dummy_client_id}
       - DISCORD_CLIENT_SECRET=${DISCORD_CLIENT_SECRET:-dummy_client_secret}
@@ -141,6 +146,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 30s
     deploy:
       resources:
         limits:
@@ -157,7 +163,7 @@ services:
     pull_policy: ${SIRIUS_IMAGE_PULL_POLICY:-always}
     container_name: sirius-migrate
     hostname: sirius-migrate
-    restart: "no"
+    restart: on-failure:3
     entrypoint: ["/app/migrate"]
     environment:
       - PGCONNECT_TIMEOUT=${PGCONNECT_TIMEOUT:-10}
@@ -186,7 +192,7 @@ services:
       - SIRIUS_SCHEMA_MODE=verify
       - SIRIUS_SCHEMA_STARTUP_TIMEOUT=${SIRIUS_SCHEMA_STARTUP_TIMEOUT:-10m}
       - PGCONNECT_TIMEOUT=${PGCONNECT_TIMEOUT:-10}
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-*}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       - POSTGRES_HOST=${POSTGRES_HOST:-sirius-postgres}
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required for sirius-api. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
@@ -194,7 +200,7 @@ services:
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}
       - VALKEY_HOST=${VALKEY_HOST:-sirius-valkey}
       - VALKEY_PORT=${VALKEY_PORT:-6379}
-      - RABBITMQ_URL=${RABBITMQ_URL:-amqp://guest:guest@sirius-rabbitmq:5672/}
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required for sirius-api. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       - LOG_LEVEL=${LOG_LEVEL:-error}
       - SIRIUS_API_KEY_FILE=${SIRIUS_API_KEY_FILE:-/run/secrets/sirius_api_key}
     secrets:
@@ -217,10 +223,11 @@ services:
       sirius-migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:9001/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9001/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 30s
 
   sirius-engine:
     image: ghcr.io/siriusscan/sirius-engine:${IMAGE_TAG:-latest}
@@ -230,16 +237,17 @@ services:
     restart: unless-stopped
     cap_add:
       - NET_RAW
+      - NET_ADMIN
     ports:
-      - "5174:5174"
-      - "50051:50051" # Agent gRPC
+      - "${GRPC_AGENT_PORT:-50051}:${GRPC_AGENT_PORT:-50051}" # Agent gRPC
     environment:
       - GO_ENV=${GO_ENV:-production}
-      - ENGINE_MAIN_PORT=${ENGINE_MAIN_PORT:-5174}
       - GRPC_AGENT_PORT=${GRPC_AGENT_PORT:-50051}
+      - SERVER_ADDRESS=:${GRPC_AGENT_PORT:-50051}
       - GRPC_TRANSPORT=tls
       - GRPC_TLS_CERT_FILE=/run/secrets/grpc_server_cert
       - GRPC_TLS_KEY_FILE=/run/secrets/grpc_server_key
+      - NMAP_PRIVILEGED=1
       - POSTGRES_HOST=${POSTGRES_HOST:-sirius-postgres}
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required for sirius-engine. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
@@ -247,7 +255,7 @@ services:
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}
       - VALKEY_HOST=${VALKEY_HOST:-sirius-valkey}
       - VALKEY_PORT=${VALKEY_PORT:-6379}
-      - RABBITMQ_URL=${RABBITMQ_URL:-amqp://guest:guest@sirius-rabbitmq:5672/}
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required for sirius-engine. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       - SIRIUS_API_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
       # Agent/scanner legacy name; always mirror SIRIUS_API_URL to avoid URL/key drift
       - API_BASE_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
@@ -287,11 +295,12 @@ services:
           "CMD",
           "bash",
           "-lc",
-          "command -v psql >/dev/null && command -v curl >/dev/null && [ -r \"${SIRIUS_API_KEY_FILE:-}\" ] && echo > /dev/tcp/127.0.0.1/50051",
+          "command -v psql >/dev/null && command -v curl >/dev/null && [ -r \"$${SIRIUS_API_KEY_FILE:-}\" ] && (pgrep -f '/scanner' >/dev/null || pgrep -x scanner >/dev/null) && echo > /dev/tcp/127.0.0.1/$${GRPC_AGENT_PORT:-50051}",
         ]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 45s
     deploy:
       resources:
         limits:
@@ -308,14 +317,16 @@ volumes:
     driver: local
   rabbitmq_data:
     driver: local
+  ui_auth_data:
+    driver: local
 
 secrets:
   sirius_api_key:
     file: ./secrets/sirius_api_key.txt
   grpc_server_cert:
-    file: ${GRPC_TLS_CERT_HOST_PATH:-${HOME}/.local/state/sirius/grpc-server.crt}
+    file: ${GRPC_TLS_CERT_HOST_PATH:-./secrets/grpc-server.crt}
   grpc_server_key:
-    file: ${GRPC_TLS_KEY_HOST_PATH:-${HOME}/.local/state/sirius/grpc-server.key}
+    file: ${GRPC_TLS_KEY_HOST_PATH:-./secrets/grpc-server.key}
 
 networks:
   default:

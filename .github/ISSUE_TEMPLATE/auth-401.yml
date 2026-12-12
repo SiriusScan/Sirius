@@ -10,7 +10,8 @@ body:
     attributes:
       value: |
         Use this form for `401` responses, API key mismatch, and auth surface incidents.
-        This maps directly to the API key operations runbook.
+        This issue is public. Never post keys, tokens, cookies, passwords, or environment dumps.
+        [Report suspected vulnerabilities privately](https://github.com/SiriusScan/Sirius/security/policy).
 
   - type: input
     id: endpoint
@@ -48,13 +49,9 @@ body:
   - type: textarea
     id: evidence
     attributes:
-      label: Diagnostics and Evidence
-      description: Include key env checks and relevant logs.
-      placeholder: |
-        docker inspect sirius-api --format '{{range .Config.Env}}{{println .}}{{end}}' | rg '^SIRIUS_API_KEY='
-        docker inspect sirius-ui --format '{{range .Config.Env}}{{println .}}{{end}}' | rg '^SIRIUS_API_KEY='
-        docker inspect sirius-engine --format '{{range .Config.Env}}{{println .}}{{end}}' | rg '^SIRIUS_API_KEY='
-        docker compose logs --no-color --tail=120 sirius-api sirius-ui sirius-engine
+      label: Error summary
+      description: Summarize the error and the outcome of your checks. Omit all credential values and private addresses.
+      placeholder: "The page returned HTTP 401. The error was repeated on refresh."
     validations:
       required: true
 
@@ -62,6 +59,6 @@ body:
     id: repro_steps
     attributes:
       label: Reproduction Steps
-      placeholder: "Provide exact, minimal steps to reproduce."
+      placeholder: "Describe the steps using placeholders for private information."
     validations:
       required: true

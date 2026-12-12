@@ -11,6 +11,8 @@ body:
       value: |
         Use this form for `docker-compose.dev.yaml` usage issues, mount shadowing, and missing infra services.
         Reminder: dev compose is an override file and must be combined with base compose.
+        This issue is public. Remove secrets, private addresses, and personal information before posting.
+        [Report suspected vulnerabilities privately](https://github.com/SiriusScan/Sirius/security/policy).
 
   - type: checkboxes
     id: compose_usage
@@ -19,14 +21,14 @@ body:
       options:
         - label: I used `docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d` (not dev file alone).
           required: true
-        - label: `docker compose -f docker-compose.yaml -f docker-compose.dev.yaml config --quiet` succeeds.
+        - label: "`docker compose -f docker-compose.yaml -f docker-compose.dev.yaml config --quiet` succeeds."
           required: true
 
   - type: textarea
     id: command_history
     attributes:
-      label: Exact Commands Run
-      placeholder: "Paste exact commands in order."
+      label: Steps taken
+      description: Replace private information with placeholders.
     validations:
       required: true
 
@@ -41,9 +43,7 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Logs / Compose Output
-      placeholder: |
-        docker compose ps
-        docker compose logs --no-color --tail=120 sirius-ui sirius-api sirius-engine
+      label: Supporting details
+      description: Share a redacted error summary. Never paste environment dumps or full configuration files.
     validations:
-      required: true
+      required: false

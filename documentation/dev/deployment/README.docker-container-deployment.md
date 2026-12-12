@@ -190,6 +190,8 @@ The `docker-compose.dev.yaml` file overrides the registry images with local buil
    # docker compose -f docker-compose.installer.yaml run --rm sirius-installer --non-interactive --no-print-secrets
    ```
 
+   The installer writes `.env` (owned by your host user, mode `0600`), `./secrets/sirius_api_key.txt`, and self-signed agent gRPC TLS credentials at `./secrets/grpc-server.{crt,key}` (owned `hostUID:1001`, mode `0640` for keys/secrets and `0644` for the public certificate). No `SIRIUS_INSTALLER_UID` override is required. To supply CA-signed gRPC TLS files instead, set `GRPC_TLS_CERT_HOST_PATH` and `GRPC_TLS_KEY_HOST_PATH` (see [Agent gRPC TLS configuration](../../GRPC-TLS.md)).
+
 3. **Deploy services**:
 
    ```bash
@@ -206,7 +208,7 @@ The `docker-compose.dev.yaml` file overrides the registry images with local buil
 5. **Check health**:
    ```bash
    curl http://localhost:9001/health  # API
-   curl http://localhost:3000/api/health  # UI
+   curl http://localhost:3000/        # UI
    ```
 
 ### Maintainer Validation Path
@@ -275,22 +277,18 @@ Example:
 ```bash
 mkdir -p secrets
 printf '%s' "your-postgres-password" > secrets/postgres_password.txt
-printf '%s' "your-service-key" > secrets/sirius_api_key.txt
-chmod 644 secrets/sirius_api_key.txt
+printf '%s\n' "your-service-key" > secrets/sirius_api_key.txt
+sudo chown "$(id -u):1001" secrets secrets/sirius_api_key.txt
+chmod 750 secrets && chmod 640 secrets/sirius_api_key.txt
 printf '%s' "your-nextauth-secret" > secrets/nextauth_secret.txt
 printf '%s' "your-admin-password" > secrets/initial_admin_password.txt
 
 docker compose -f docker-compose.yaml -f docker-compose.secrets.yaml up -d
 ```
 
-`sirius_api_key.txt` should stay **world-readable** (`644`) so bind-mounted `/run/secrets/sirius_api_key` is readable inside **sirius-api** / **sirius-ui** / **sirius-engine** (non-root UIDs).
+`sirius-ui`, `sirius-api`, and `sirius-engine` all run as non-root **UID/GID `1001:1001`**. Grant group `1001` read access (`chown :1001` + `chmod 640`) on `secrets/sirius_api_key.txt` and `secrets/grpc-server.key` so containers can read `/run/secrets/*` without making private secrets world-readable. Running `docker compose -f docker-compose.installer.yaml run --rm sirius-installer` configures these permissions automatically.
 
-For Swarm, create the external `postgres_password` secret from a single-line
-file. Use `printf '%s'` to write the password without a line ending. The
-PostgreSQL image and Sirius API remove trailing LF bytes when reading a
-password file. Set the database role password to the same value. The API
-container uses a nonempty `DB_PASSWORD` first, then a nonempty
-`POSTGRES_PASSWORD`, then the mounted file.
+For Swarm (`docker-stack.swarm.yaml`), create the external `postgres_password`, `sirius_api_key`, `grpc_server_cert`, and `grpc_server_key` secrets before deploying. Use `printf '%s'` for `postgres_password` to write the password without a line ending. The PostgreSQL image and Sirius API remove trailing LF bytes when reading a password file. Set the database role password to the same value. The API container uses a nonempty `DB_PASSWORD` first, then a nonempty `POSTGRES_PASSWORD`, then the mounted file.
 
 ## Troubleshooting
 

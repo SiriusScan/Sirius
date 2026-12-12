@@ -186,9 +186,9 @@ bash scripts/validate-core-manifest.sh --expect-tag v1.1.0 --expect-commit "${FA
 pass "validate structure"
 
 echo "==> verify scanner module and historical pingpp pin provenance"
-[ "$(jq -r '.component_dependencies["app-scanner"].pingpp_version' "${GENERATED}")" = "v0.0.0-20261125012228-a6e4289ccaf4" ] \
+[ "$(jq -r '.component_dependencies["app-scanner"].pingpp_version' "${GENERATED}")" = "v0.0.0-20261212013259-dfde490ccca2" ] \
   || fail "missing canonical pingpp dependency version"
-[ "$(jq -r '.component_pins.PINGPP_COMMIT_SHA' "${GENERATED}")" = "a6e4289ccaf46421257f418d3f4a8b30c76d863b" ] \
+[ "$(jq -r '.component_pins.PINGPP_COMMIT_SHA' "${GENERATED}")" = "dfde490ccca213f4a351894f0b227a075517bc7a" ] \
   || fail "missing canonical pingpp source commit"
 LEGACY_DF="${TMP_DIR}/Dockerfile.legacy-pingpp"
 sed 's/^ARG APP_SCANNER_COMMIT_SHA=.*/ARG APP_SCANNER_COMMIT_SHA=15e25fbeb2d54c26c4790330b3f5ada9e90b2f4e/' \

@@ -1,4 +1,5 @@
-# Installer writes .env and secrets/sirius_api_key.txt (internal API key) into the repo root via the workspace mount.
+# Installer writes .env, secrets/sirius_api_key.txt, and secrets/grpc-server.{crt,key}
+# into the repo root via the workspace mount.
 services:
   sirius-installer:
     image: sirius-installer:local
@@ -7,10 +8,11 @@ services:
       context: .
       dockerfile: installer/Dockerfile
     working_dir: /workspace
-    # Default to root so the README's `docker compose ... run sirius-installer`
-    # quickstart keeps working unchanged. CI (and Linux users who want host-
-    # owned files) can override by exporting SIRIUS_INSTALLER_UID/GID before
-    # invoking compose. See scripts/validate-public-compose-path.sh.
+    # Runs as root by default so the installer can restore host workspace
+    # ownership on .env (0600) and assign GID 1001 group ownership on
+    # ./secrets/* (0640 for private keys/secrets, 0644 for public cert) for
+    # non-root Sirius containers. Override SIRIUS_INSTALLER_UID/GID only if
+    # you explicitly want non-root installer execution.
     user: "${SIRIUS_INSTALLER_UID:-0}:${SIRIUS_INSTALLER_GID:-0}"
     volumes:
       - ./:/workspace

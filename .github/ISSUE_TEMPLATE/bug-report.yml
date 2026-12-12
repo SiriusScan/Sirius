@@ -8,7 +8,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for reporting a bug. Please provide enough detail for maintainers to reproduce quickly.
+        This issue is public. Remove secrets, private addresses, and personal information before posting.
+        [Report suspected vulnerabilities privately](https://github.com/SiriusScan/Sirius/security/policy).
 
   - type: input
     id: component
@@ -54,7 +55,7 @@ body:
   - type: textarea
     id: evidence
     attributes:
-      label: Logs and Evidence
-      description: Include command output, screenshots, and relevant logs.
+      label: Supporting details
+      description: Share a short redacted excerpt or screenshot only if safe to publish.
     validations:
-      required: true
+      required: false

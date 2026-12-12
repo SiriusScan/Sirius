@@ -16,7 +16,14 @@ For defects and regressions, open a GitHub issue:
 
 - Issues: <https://github.com/SiriusScan/Sirius/issues>
 
-Please use issue forms and include diagnostics/logs so maintainers can triage quickly.
+Use the [issue forms](https://github.com/SiriusScan/Sirius/issues/new/choose).
+Issues are public. Include the affected version and a short description of what
+you expected and what happened. A summary is enough if you can't safely share
+the original error.
+
+Never paste environment dumps, API keys, passwords, cookies, or tokens.
+Remove personal information and private addresses from logs, command output,
+and screenshots before posting. Check the issue title and attachments too.
 
 ## Security Reports
 
@@ -35,4 +42,4 @@ Follow the private disclosure process in:
 
 - Questions in Discussions: best effort
 - Triage for actionable issues: prioritized by severity and impact
-- Security reports: handled per SLA in `SECURITY.md`
+- Security reports follow the [response targets](./SECURITY.md#response-targets).

@@ -8,7 +8,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use this form to propose features with clear problem framing and success criteria.
+        This issue is public. Use fictional examples and omit secrets, private addresses, and personal information.
+        [Report suspected vulnerabilities privately](https://github.com/SiriusScan/Sirius/security/policy).
 
   - type: textarea
     id: problem

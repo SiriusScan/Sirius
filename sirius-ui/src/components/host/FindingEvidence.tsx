@@ -1,5 +1,6 @@
+import React from "react";
 import { SourceBadge } from "~/components/shared/SourceBadge";
-import { shortSha, type ScribeFindingDetails } from "~/utils/scribeModules";
+import { shortSha, type BoundedEvidence, type ScribeFindingDetails } from "~/utils/scribeModules";
 import type { DeduplicatedVulnerability, HostFindingSnapshot } from "./types";
 
 export function NeedsReviewChip() {
@@ -11,6 +12,32 @@ export function NeedsReviewChip() {
       Needs review
     </span>
   );
+}
+
+function EvidenceValue({ value }: { value: BoundedEvidence }) {
+  if (value === null || typeof value !== "object") {
+    return <span className="whitespace-pre-wrap break-words">{String(value)}</span>;
+  }
+  if (Array.isArray(value)) {
+    return value.length ? (
+      <ol className="list-decimal space-y-1 pl-5">
+        {value.map((item, index) => (
+          <li key={index}><EvidenceValue value={item} /></li>
+        ))}
+      </ol>
+    ) : <span>[]</span>;
+  }
+  const entries = Object.entries(value);
+  return entries.length ? (
+    <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-l border-violet-500/15 pl-2">
+      {entries.map(([key, item]) => (
+        <div key={key} className="contents">
+          <dt className="break-words text-gray-400">{key}</dt>
+          <dd className="min-w-0"><EvidenceValue value={item} /></dd>
+        </div>
+      ))}
+    </dl>
+  ) : <span>{"{}"}</span>;
 }
 
 function ScribeDetails({ scribe }: { scribe: ScribeFindingDetails }) {
@@ -57,6 +84,12 @@ function ScribeDetails({ scribe }: { scribe: ScribeFindingDetails }) {
               scribe.relatedCve
             )}
           </dd>
+        </div>
+      )}
+      {scribe.findingFields !== undefined && (
+        <div>
+          <dt className="mb-1 text-gray-400">Finding details</dt>
+          <dd><EvidenceValue value={scribe.findingFields} /></dd>
         </div>
       )}
       {scribe.data.length > 0 && (
@@ -145,13 +178,19 @@ function RecordedSnapshot({ snapshot }: { snapshot?: HostFindingSnapshot }) {
   );
 }
 
-export function FindingEvidence({ finding }: { finding: DeduplicatedVulnerability }) {
+export function FindingEvidence({
+  finding,
+  initiallyOpen = false,
+}: {
+  finding: DeduplicatedVulnerability;
+  initiallyOpen?: boolean;
+}) {
   const count = finding.observations.length;
   const needsReview = finding.observations.some(
     (observation) => observation.snapshot?.scribe?.needsReview,
   );
   return (
-    <details className="min-w-48" onClick={(event) => event.stopPropagation()}>
+    <details open={initiallyOpen || undefined} className="min-w-48" onClick={(event) => event.stopPropagation()}>
       <summary className="cursor-pointer text-xs font-medium text-violet-300 hover:text-violet-200">
         <span>View {count} source {count === 1 ? "record" : "records"}</span>
         <span className="mt-1 flex flex-wrap gap-1">

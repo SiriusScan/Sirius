@@ -220,6 +220,7 @@ export interface ScribeFindingDetails {
   moduleSha256?: string;
   verdict?: string;
   needsReview: boolean;
+  findingFields?: BoundedEvidence;
   relatedCve?: string;
   relatedCveUrl?: string;
   data: { key: string; value: string }[];
@@ -233,7 +234,7 @@ export function cveRecordUrl(cve: string | null | undefined): string | undefined
     : undefined;
 }
 
-// ─── Evidence (`metadata.data`) ─────────────────────────────────────────────
+// ─── Evidence (run data and per-finding fields) ─────────────────────────────────────────────
 //
 // `metadata.data` is untrusted module output. It is copied into a bounded,
 // plain, acyclic structure before anything formats it, so formatting can
@@ -391,6 +392,7 @@ export function readScribeFindingDetails(
     ...readStringList(metadata.tags),
   ].map((tag) => tag.toLowerCase());
   const relatedCve = readString(metadata.related_cve) || undefined;
+  const findingFields = asRecord(metadata.finding_metadata);
 
   return {
     moduleId: readString(metadata.module_id) || undefined,
@@ -399,6 +401,7 @@ export function readScribeFindingDetails(
     needsReview: metadata.review === true || tags.includes(PATCH_REVIEW_TAG),
     relatedCve,
     relatedCveUrl: cveRecordUrl(relatedCve),
+    ...(findingFields ? { findingFields: boundEvidence(findingFields) } : {}),
     data: scribeDataEntries(metadata.data),
   };
 }

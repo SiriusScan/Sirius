@@ -22,10 +22,14 @@ func TestAPIKeyMiddlewarePublicHealthExactGETOnly(t *testing.T) {
 		want   int
 	}{
 		{name: "exact health get", method: fiber.MethodGet, path: "/health", want: fiber.StatusNoContent},
-		{name: "health trailing slash", method: fiber.MethodGet, path: "/health/", want: fiber.StatusNoContent},
-		{name: "healthz requires auth", method: fiber.MethodGet, path: "/healthz", want: fiber.StatusUnauthorized},
-		{name: "health subpath requires auth", method: fiber.MethodGet, path: "/health/ready", want: fiber.StatusUnauthorized},
-		{name: "non-get health requires auth", method: fiber.MethodPost, path: "/health", want: fiber.StatusUnauthorized},
+		{name: "health trailing slash get", method: fiber.MethodGet, path: "/health/", want: fiber.StatusNoContent},
+		{name: "exact health head", method: fiber.MethodHead, path: "/health", want: fiber.StatusNoContent},
+		{name: "health trailing slash head", method: fiber.MethodHead, path: "/health/", want: fiber.StatusNoContent},
+		{name: "healthz get requires auth", method: fiber.MethodGet, path: "/healthz", want: fiber.StatusUnauthorized},
+		{name: "healthz head requires auth", method: fiber.MethodHead, path: "/healthz", want: fiber.StatusUnauthorized},
+		{name: "health subpath get requires auth", method: fiber.MethodGet, path: "/health/ready", want: fiber.StatusUnauthorized},
+		{name: "health subpath head requires auth", method: fiber.MethodHead, path: "/health/ready", want: fiber.StatusUnauthorized},
+		{name: "non-get/head health requires auth", method: fiber.MethodPost, path: "/health", want: fiber.StatusUnauthorized},
 	}
 
 	for _, tc := range cases {

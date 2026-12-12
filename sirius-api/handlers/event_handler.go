@@ -9,6 +9,22 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+const (
+	defaultEventLimit = 50
+	maxEventLimit     = 500
+)
+
+func parseEventLimit(limitStr string) int {
+	limit, err := strconv.Atoi(limitStr)
+	if err != nil || limit <= 0 {
+		return defaultEventLimit
+	}
+	if limit > maxEventLimit {
+		return maxEventLimit
+	}
+	return limit
+}
+
 // GetEvents retrieves events with filters
 func GetEvents(c *fiber.Ctx) error {
 	// Parse query parameters
@@ -21,17 +37,8 @@ func GetEvents(c *fiber.Ctx) error {
 	}
 
 	// Parse limit and offset
-	limitStr := c.Query("limit", "50")
+	filters.Limit = parseEventLimit(c.Query("limit", "50"))
 	offsetStr := c.Query("offset", "0")
-
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil || limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	filters.Limit = limit
 
 	offset, err := strconv.Atoi(offsetStr)
 	if err != nil || offset < 0 {
@@ -147,11 +154,7 @@ func GetEventsByEntity(c *fiber.Ctx) error {
 		})
 	}
 
-	limitStr := c.Query("limit", "50")
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil || limit <= 0 {
-		limit = 50
-	}
+	limit := parseEventLimit(c.Query("limit", "50"))
 
 	eventList, err := events.GetEventsByEntity(entityType, entityID, limit)
 	if err != nil {
@@ -179,11 +182,7 @@ func GetRecentEventsBySeverity(c *fiber.Ctx) error {
 		})
 	}
 
-	limitStr := c.Query("limit", "50")
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil || limit <= 0 {
-		limit = 50
-	}
+	limit := parseEventLimit(c.Query("limit", "50"))
 
 	eventList, err := events.GetRecentEventsBySeverity(severity, limit)
 	if err != nil {

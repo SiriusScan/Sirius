@@ -445,3 +445,73 @@ func TestTemplateEditorPolicyArgsPayload(t *testing.T) {
 	}
 	requestTemplate(t, app, http.MethodPost, "/templates/", strings.Replace(cleared, "tls-mail", "empty-args", 1), http.StatusCreated, nil)
 }
+
+func TestGetTemplateCoreProfileFallbacks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("full-scan and agent-only return 200 when absent from Valkey", func(t *testing.T) {
+		state := &templateStoreFixture{values: map[string]string{
+			templateKeyPrefix + "quick": `{"id":"quick","name":"Quick","type":"system","enabled_scripts":["http-title"],"scan_options":{"scan_types":["discovery"],"port_range":"1-1000"}}`,
+		}}
+		app := newTemplateTestApp(state)
+
+		var full Template
+		requestTemplate(t, app, http.MethodGet, "/templates/full-scan", "", http.StatusOK, &full)
+		if full.ID != "full-scan" || full.Type != "system" || full.ScanOptions.AgentScan == nil || !full.ScanOptions.AgentScan.Enabled {
+			t.Fatalf("unexpected full-scan fallback: %+v", full)
+		}
+		if full.ScanOptions.PortRange != "1-1000" || !reflect.DeepEqual(full.EnabledScripts, []string{"http-title"}) {
+			t.Fatalf("full-scan did not inherit quick baseline: %+v", full)
+		}
+
+		var agentOnly Template
+		requestTemplate(t, app, http.MethodGet, "/templates/agent-only", "", http.StatusOK, &agentOnly)
+		if agentOnly.ID != "agent-only" || agentOnly.Type != "system" || agentOnly.ScanOptions.AgentScan == nil || !agentOnly.ScanOptions.AgentScan.Enabled {
+			t.Fatalf("unexpected agent-only fallback: %+v", agentOnly)
+		}
+		if len(agentOnly.ScanOptions.ScanTypes) != 0 {
+			t.Fatalf("agent-only should have no network scan_types, got %v", agentOnly.ScanOptions.ScanTypes)
+		}
+	})
+
+	t.Run("stored full-scan wins over fallback and unknown ID still 404s", func(t *testing.T) {
+		state := &templateStoreFixture{values: map[string]string{
+			templateKeyPrefix + "full-scan": `{"id":"full-scan","name":"Custom Stored Full","type":"system","enabled_scripts":["vulners"],"scan_options":{"scan_types":["vulnerability"]}}`,
+		}}
+		app := newTemplateTestApp(state)
+
+		var stored Template
+		requestTemplate(t, app, http.MethodGet, "/templates/full-scan", "", http.StatusOK, &stored)
+		if stored.Name != "Custom Stored Full" {
+			t.Fatalf("expected stored template to win, got %+v", stored)
+		}
+
+		requestTemplate(t, app, http.MethodGet, "/templates/does-not-exist", "", http.StatusNotFound, nil)
+	})
+}
+
+func TestCreateTemplateRejectsReservedSystemIDs(t *testing.T) {
+	t.Parallel()
+
+	reservedIDs := []string{"high-risk", "all", "quick", "full-scan", "agent-only"}
+	for _, id := range reservedIDs {
+		t.Run(id, func(t *testing.T) {
+			state := &templateStoreFixture{values: make(map[string]string)}
+			app := newTemplateTestApp(state)
+
+			body, err := json.Marshal(Template{
+				ID:             id,
+				Name:           "Hijack " + id,
+				EnabledScripts: []string{"http-title"},
+				ScanOptions:    TemplateOptions{ScanTypes: []string{"vulnerability"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requestTemplate(t, app, http.MethodPost, "/templates/", string(body), http.StatusBadRequest, nil)
+			if _, stored := state.values[templateKeyPrefix+id]; stored {
+				t.Fatalf("reserved template ID %q must not be persisted", id)
+			}
+		})
+	}
+}

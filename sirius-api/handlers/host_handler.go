@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"github.com/SiriusScan/go-api/sirius/postgres/models"
 	"github.com/SiriusScan/go-api/sirius/vulnerability"
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
 
 const (
@@ -303,23 +306,27 @@ func GetHostVulnerabilitySeverityCounts(c *fiber.Ctx) error {
 }
 
 // GetAllVulnerabilities handles GET /host/vulnerabilities/all.
-//
-// Implemented here (not host.GetAllVulnerabilities in go-api) because older SDK versions
-// post-processed SQL results and only retained rows where host_count == 1, which hid CVEs
-// affecting multiple hosts and could yield an empty list while host views still showed vulns.
+// Delegates to go-api's host.GetAllVulnerabilities, which deduplicates findings
+// across multiple sources and endpoints per host (COUNT(DISTINCT hosts.id) over
+// active host_vulnerabilities joined to non-deleted, global-scope hosts and
+// non-deleted vulnerabilities).
 func GetAllVulnerabilities(c *fiber.Ctx) error {
-	db := postgres.GetDB()
-	var rows []host.VulnerabilitySummary
-	// go-api migration 013 stores one row per reported endpoint. Count each
-	// (host, source) once so endpoints do not inflate host_count; this keeps
-	// the value this endpoint returned before endpoint-scoped observations.
-	const hostSourceCount = "COUNT(DISTINCT (host_vulnerabilities.host_id, host_vulnerabilities.source)) FILTER (WHERE host_vulnerabilities.host_id IS NOT NULL)"
-	err := db.Model(&models.Vulnerability{}).
-		Select("vulnerabilities.v_id, vulnerabilities.title, vulnerabilities.description, vulnerabilities.risk_score, " + hostSourceCount + " as host_count").
-		Joins("LEFT JOIN host_vulnerabilities ON host_vulnerabilities.vulnerability_id = vulnerabilities.id").
-		Group("vulnerabilities.id").
-		Having(hostSourceCount + " > 0").
-		Scan(&rows).Error
+	return getAllVulnerabilities(c, postgres.GetDB, host.GetAllVulnerabilities)
+}
+
+func getAllVulnerabilities(
+	c *fiber.Ctx,
+	getDB func() *gorm.DB,
+	fetch func() ([]host.VulnerabilitySummary, error),
+) error {
+	if getDB == nil || getDB() == nil {
+		slog.Error("GetAllVulnerabilities failed: database connection not available")
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error getting vulnerabilities: database connection not available",
+		})
+	}
+
+	rows, err := fetch()
 	if err != nil {
 		slog.Error("GetAllVulnerabilities failed", "error", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -338,15 +345,11 @@ func GetAllVulnerabilities(c *fiber.Ctx) error {
 // AddHost handles the POST /host route
 // AddHost Chain: Handle the REST Request (API) (Here) -> SDK go-api sirius/host -> sirius/postgres/host-operations postgres
 func AddHost(c *fiber.Ctx) error {
-	// Read the raw request body
-	requestBody := string(c.Body())
-
 	// Define a local struct that matches the expected JSON structure
 	var newHost sirius.Host
 
-	// Manually unmarshal JSON into the struct
-	err := json.Unmarshal([]byte(requestBody), &newHost)
-	if err != nil {
+	// Decode with UseNumber so open-ended finding metadata keeps exact integers above 2^53.
+	if err := decodeReportNumbers(c.Body(), &newHost); err != nil {
 		slog.Error("Error parsing request body", "error", err)
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Error parsing request body: " + err.Error(),
@@ -363,6 +366,13 @@ func AddHost(c *fiber.Ctx) error {
 	source := detectSourceFromRequest(c)
 	slog.Info("Detected source", "name", source.Name, "version", source.Version)
 
+	// Validate report structure before external enrichment or persistence.
+	if err := host.ValidateReport(host.Report{Host: newHost, Source: source}); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": err.Error(),
+		})
+	}
+
 	// Ensure all host vulnerabilities exist in the catalog with real CVE descriptions.
 	if err := enrichHostVulnerabilities(c.UserContext(), newHost.Vulnerabilities); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -372,8 +382,13 @@ func AddHost(c *fiber.Ctx) error {
 
 	// Route to source-aware function if source detected, otherwise use legacy function
 	if source.Name != "unknown" {
-		err = host.AddHostWithSource(newHost, source)
+		err := host.AddHostWithSource(newHost, source)
 		if err != nil {
+			if errors.Is(err, host.ErrInvalidReport) {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+					"error": err.Error(),
+				})
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"error": "Error adding host with source: " + err.Error(),
 			})
@@ -397,8 +412,13 @@ func AddHost(c *fiber.Ctx) error {
 		return c.JSON(response)
 	} else {
 		// Fallback to legacy function for backward compatibility
-		err = host.AddHost(newHost)
+		err := host.AddHost(newHost)
 		if err != nil {
+			if errors.Is(err, host.ErrInvalidReport) {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+					"error": err.Error(),
+				})
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"error": "Error adding host: " + err.Error(),
 			})
@@ -595,10 +615,21 @@ type UpdateHostRequest struct {
 
 // UpdateHost handles the PUT /host/:id route for updating host information
 func UpdateHost(c *fiber.Ctx) error {
-	hostIP := c.Params("id")
+	hostIP, err := url.PathUnescape(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid host IP parameter",
+		})
+	}
+	hostIP = strings.TrimSpace(hostIP)
 	if hostIP == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Host IP is required",
+		})
+	}
+	if !isValidSingleHostIP(hostIP) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Host IP must be a single IP address (CIDR/range/domain targets are not allowed)",
 		})
 	}
 
@@ -640,8 +671,19 @@ func UpdateHost(c *fiber.Ctx) error {
 		Config:  "ui-update",
 	}
 
-	err := host.AddHostWithSource(hostUpdate, source)
+	if err := host.ValidateReport(host.Report{Host: hostUpdate, Source: source}); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": err.Error(),
+		})
+	}
+
+	err = host.AddHostWithSource(hostUpdate, source)
 	if err != nil {
+		if errors.Is(err, host.ErrInvalidReport) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": err.Error(),
+			})
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Error updating host: " + err.Error(),
 		})
@@ -745,6 +787,19 @@ func AddHostWithSource(c *fiber.Ctx) error {
 		})
 	}
 
+	// Validate report structure before external enrichment or persistence.
+	if err := host.ValidateReport(host.Report{
+		Host:              request.Host,
+		Source:            request.Source,
+		SoftwareInventory: request.SoftwareInventory,
+		SystemFingerprint: request.SystemFingerprint,
+		AgentMetadata:     request.AgentMetadata,
+	}); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": err.Error(),
+		})
+	}
+
 	// Ensure vulnerabilities exist in the catalog with real CVE descriptions.
 	if err := enrichHostVulnerabilities(c.UserContext(), request.Host.Vulnerabilities); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -759,6 +814,11 @@ func AddHostWithSource(c *fiber.Ctx) error {
 			request.SystemFingerprint,
 			request.AgentMetadata)
 		if err != nil {
+			if errors.Is(err, host.ErrInvalidReport) {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+					"error": err.Error(),
+				})
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"error": "Error adding host with enhanced data: " + err.Error(),
 			})
@@ -777,6 +837,11 @@ func AddHostWithSource(c *fiber.Ctx) error {
 		// Use standard source-aware function
 		err := host.AddHostWithSource(request.Host, request.Source)
 		if err != nil {
+			if errors.Is(err, host.ErrInvalidReport) {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+					"error": err.Error(),
+				})
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"error": "Error adding host with source: " + err.Error(),
 			})

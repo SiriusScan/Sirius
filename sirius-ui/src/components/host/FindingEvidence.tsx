@@ -3,17 +3,6 @@ import { SourceBadge } from "~/components/shared/SourceBadge";
 import { shortSha, type BoundedEvidence, type ScribeFindingDetails } from "~/utils/scribeModules";
 import type { DeduplicatedVulnerability, HostFindingSnapshot } from "./types";
 
-export function NeedsReviewChip() {
-  return (
-    <span
-      className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300"
-      title="Patch-review candidate: the module could not confirm this finding"
-    >
-      Needs review
-    </span>
-  );
-}
-
 function EvidenceValue({ value }: { value: BoundedEvidence }) {
   if (value === null || typeof value !== "object") {
     return <span className="whitespace-pre-wrap break-words">{String(value)}</span>;
@@ -43,11 +32,6 @@ function EvidenceValue({ value }: { value: BoundedEvidence }) {
 function ScribeDetails({ scribe }: { scribe: ScribeFindingDetails }) {
   return (
     <>
-      {scribe.needsReview && (
-        <div>
-          <NeedsReviewChip />
-        </div>
-      )}
       {scribe.moduleId && (
         <div>
           <dt className="text-gray-400">Scribe module</dt>
@@ -186,9 +170,6 @@ export function FindingEvidence({
   initiallyOpen?: boolean;
 }) {
   const count = finding.observations.length;
-  const needsReview = finding.observations.some(
-    (observation) => observation.snapshot?.scribe?.needsReview,
-  );
   return (
     <details open={initiallyOpen || undefined} className="min-w-48" onClick={(event) => event.stopPropagation()}>
       <summary className="cursor-pointer text-xs font-medium text-violet-300 hover:text-violet-200">
@@ -198,7 +179,6 @@ export function FindingEvidence({
             <SourceBadge key={source} source={source} />
           ))}
           {finding.sources.length === 0 && <span className="text-gray-400">Unknown source</span>}
-          {needsReview && <NeedsReviewChip />}
         </span>
       </summary>
       <ul className="mt-2 space-y-2">

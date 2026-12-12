@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Runtime module update channel in `sirius-engine` for NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) via startup sync, periodic intervals, and on-demand RabbitMQ `scan_control` `{"action":"sync_modules"}` triggers.
-- Embedded Scribe detection module runtime (`github.com/SiriusScan/scribe`) linked into `app-scanner` for sandboxed, capability-gated Lua modules (`scribe/manifest.json`), storing findings under source `scribe` and recording `"unknown"` verdicts flagged as review candidates (by the module's `data.patch_review_candidate=true` or the manifest entry's `review` rule) as informational `"patch review candidate"` entries.
+- Embedded Scribe detection module runtime (`github.com/SiriusScan/scribe`) linked into `app-scanner` for sandboxed, capability-gated Lua modules (`scribe/manifest.json`), storing confirmed findings under source `scribe`.
 - Compose, Swarm, and `.env.production.example` passthrough for `NSE_REPO_URL`, `NSE_REPO_REF`, `NSE_SYNC_INTERVAL`, `NSE_AUTO_UPDATE`, `NSE_BASE_PATH`, `AGENT_TEMPLATE_SYNC_INTERVAL`, and `AGENT_TEMPLATE_AUTO_SYNC` with air-gapped opt-out support.
 - Architecture and operator runbook documentation for the module channel (`documentation/dev/architecture/README.module-channel.md`) and release pin-bump checklist (`documentation/dev/operations/README.module-channel-release.md`).
 - Installer-first startup workflow under `installer/` with interactive and non-interactive configuration generation.

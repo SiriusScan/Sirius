@@ -159,23 +159,22 @@ test("keeps independent source snapshots and allowlists evidence and web referen
   assert.equal(legacy?.snapshot, undefined);
 });
 
-void test("attaches Scribe details to scribe snapshots and keeps informational candidates", () => {
+void test("attaches Scribe details to scribe snapshots and keeps informational findings", () => {
   const findings = normalizeHostFindings([
     row({
-      VID: "SIRIUS-REVIEW-FIXTURE-1",
+      VID: "SCRIBE-FIXTURE-MODULE-INFO-CHECK",
       source: "scribe",
       RiskScore: 0,
       finding: {
-        title: "Fixture review candidate",
+        title: "Fixture informational finding",
         severity: "info",
-        tags: ["patch-review"],
+        tags: ["scribe"],
         metadata: {
           evidence: "fixture banner",
           engine: "scribe",
           module_id: "fixture-module",
           module_sha256: "abcdef0123456789",
-          verdict: "unknown",
-          review: true,
+          verdict: "vulnerable",
           related_cve: "CVE-2099-0001",
           data: { version: "1.2.3" },
         },
@@ -184,7 +183,7 @@ void test("attaches Scribe details to scribe snapshots and keeps informational c
     row({ VID: "FIXTURE-2", finding: { title: "Plain", metadata: { evidence: "x" } } }),
   ]);
   assert.equal(findings.length, 2);
-  const candidate = findings.find((f) => f.cve === "SIRIUS-REVIEW-FIXTURE-1");
+  const candidate = findings.find((f) => f.cve === "SCRIBE-FIXTURE-MODULE-INFO-CHECK");
   assert.ok(candidate);
   assert.equal(candidate.severity, "INFORMATIONAL");
   assert.deepEqual(candidate.sources, ["scribe"]);
@@ -193,8 +192,7 @@ void test("attaches Scribe details to scribe snapshots and keeps informational c
   assert.deepEqual(snapshot?.scribe, {
     moduleId: "fixture-module",
     moduleSha256: "abcdef0123456789",
-    verdict: "unknown",
-    needsReview: true,
+    verdict: "vulnerable",
     relatedCve: "CVE-2099-0001",
     relatedCveUrl: "https://www.cve.org/CVERecord?id=CVE-2099-0001",
     data: [{ key: "version", value: "1.2.3" }],

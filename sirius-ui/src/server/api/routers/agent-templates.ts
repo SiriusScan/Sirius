@@ -199,7 +199,7 @@ export const agentTemplatesRouter = createTRPCRouter({
             headers: {
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ agent_id: input.agentId }),
+            body: JSON.stringify({ agentId: input.agentId }),
           }
         );
 

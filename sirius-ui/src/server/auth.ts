@@ -1,4 +1,3 @@
-import { PrismaAdapter } from "@next-auth/prisma-adapter";
 import { type GetServerSidePropsContext } from "next";
 import {
   getServerSession,
@@ -64,8 +63,16 @@ const getNextAuthUrl = (req?: any): string => {
   return process.env.NEXTAUTH_URL || "http://localhost:3000";
 };
 
+const DEFAULT_SESSION_MAX_AGE = 7 * 24 * 60 * 60;
+const parsedSessionMaxAge = Number(process.env.NEXTAUTH_SESSION_MAX_AGE);
+const resolvedSessionMaxAge =
+  serverExtensionRegistry.sessionMaxAgeSeconds ??
+  (Number.isFinite(parsedSessionMaxAge) && parsedSessionMaxAge > 0
+    ? parsedSessionMaxAge
+    : DEFAULT_SESSION_MAX_AGE);
+
 /**
- * Options for NextAuth.js used to configure adapters, providers, callbacks, etc.
+ * Options for NextAuth.js used to configure providers, callbacks, etc.
  *
  * @see https://next-auth.js.org/configuration/options
  */
@@ -73,11 +80,10 @@ export const authOptions: NextAuthOptions = {
   secret: env.NEXTAUTH_SECRET || undefined,
   session: {
     strategy: "jwt",
-    // A registered extension may bound the lifetime for its build;
-    // Community keeps its historical effectively-indefinite default.
-    maxAge:
-      serverExtensionRegistry.sessionMaxAgeSeconds ??
-      100 * 365 * 24 * 60 * 60,
+    maxAge: resolvedSessionMaxAge,
+  },
+  jwt: {
+    maxAge: resolvedSessionMaxAge,
   },
   callbacks: {
     async session({ session, token }) {
@@ -105,21 +111,24 @@ export const authOptions: NextAuthOptions = {
     },
     // Fix redirect callback to use proper URL
     async redirect({ url, baseUrl }) {
-      // Allow relative callback URLs
-      if (url.startsWith("/")) {
+      // Allow safe relative callback URLs (block protocol-relative //evil)
+      if (/^\/(?!\/)/.test(url) && !url.startsWith("/\\")) {
         return `${baseUrl}${url}`;
       }
 
       // Allow callbacks to the same origin
-      if (new URL(url).origin === baseUrl) {
-        return url;
+      try {
+        if (new URL(url).origin === baseUrl) {
+          return url;
+        }
+      } catch {
+        // Malformed URL — fall through to safe default
       }
 
       // For other URLs, redirect to dashboard
       return `${baseUrl}/dashboard`;
     },
   },
-  adapter: PrismaAdapter(prisma),
   providers: [
     CredentialsProvider({
       name: "Credentials",
@@ -134,8 +143,13 @@ export const authOptions: NextAuthOptions = {
         }
 
         try {
-          const user = await prisma.user.findUnique({
-            where: { name: credentials.username },
+          const user = await prisma.user.findFirst({
+            where: {
+              OR: [
+                { name: credentials.username },
+                { email: credentials.username },
+              ],
+            },
           });
 
           if (!user) {
@@ -168,7 +182,7 @@ export const authOptions: NextAuthOptions = {
 
           // Return user object that will be passed to JWT
           return {
-            id: user.id,
+            id: String(user.id),
             name: user.name,
             email: user.email,
           };

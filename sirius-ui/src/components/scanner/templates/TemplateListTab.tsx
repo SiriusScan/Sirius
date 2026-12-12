@@ -11,7 +11,11 @@ import {
 } from "~/components/lib/ui/dialog";
 import { Edit, Trash2, Plus } from "lucide-react";
 import { api } from "~/utils/api";
-import { summarizeScribeRefs, summarizeScriptRefs } from "~/utils/nseScriptIds";
+import {
+  partitionScriptRefs,
+  summarizeScribeRefs,
+  summarizeScriptRefs,
+} from "~/utils/nseScriptIds";
 
 interface TemplateListTabProps {
   onEdit: (templateId: string) => void;
@@ -89,6 +93,14 @@ const TemplateListTab: React.FC<TemplateListTabProps> = ({
                 const isSystem = template.type === "system";
                 const { linkedScriptCount, missingScriptRefs, hasWildcard } =
                   summarizeScriptRefs(template.enabled_scripts, availableScriptIds);
+                const { includesDefaults } = partitionScriptRefs(
+                  template.enabled_scripts
+                );
+                const usesDefaultCatalogOnly =
+                  hasWildcard ||
+                  (includesDefaults &&
+                    linkedScriptCount === 0 &&
+                    missingScriptRefs === 0);
                 const scribe = summarizeScribeRefs(
                   template.enabled_scripts,
                   scribeModules,
@@ -106,22 +118,46 @@ const TemplateListTab: React.FC<TemplateListTabProps> = ({
                       {template.description || "No description"}
                     </td>
                     <td className="px-4 py-3">
-                      <Badge
-                        variant="outline"
-                        className="bg-violet-800/20 text-violet-200"
-                      >
-                        {linkedScriptCount}{" "}
-                        {linkedScriptCount === 1 ? "script" : "scripts"}
-                      </Badge>
-                      {hasWildcard && (
-                        <span className="ml-2 text-xs text-violet-300">
-                          all available
-                        </span>
-                      )}
-                      {missingScriptRefs > 0 && (
-                        <span className="ml-2 text-xs text-yellow-400">
-                          +{missingScriptRefs} missing
-                        </span>
+                      {usesDefaultCatalogOnly ? (
+                        <>
+                          <Badge
+                            variant="outline"
+                            className="bg-violet-800/20 text-violet-200"
+                          >
+                            Default catalog
+                          </Badge>
+                          <span className="ml-2 text-xs text-violet-300">
+                            Curated default checks
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Badge
+                            variant="outline"
+                            className="bg-violet-800/20 text-violet-200"
+                          >
+                            {linkedScriptCount}{" "}
+                            {linkedScriptCount === 1 ? "script" : "scripts"}
+                          </Badge>
+                          {missingScriptRefs > 0 && (
+                            <span className="ml-2 text-xs text-yellow-400">
+                              +{missingScriptRefs} missing
+                            </span>
+                          )}
+                          {includesDefaults && (
+                            <>
+                              <Badge
+                                variant="outline"
+                                className="ml-2 bg-violet-800/20 text-violet-200"
+                              >
+                                Default catalog
+                              </Badge>
+                              <span className="ml-2 text-xs text-violet-300">
+                                Curated default checks
+                              </span>
+                            </>
+                          )}
+                        </>
                       )}
                       {(scribe.selectedCount > 0 || scribe.missingCount > 0) && (
                         <Badge

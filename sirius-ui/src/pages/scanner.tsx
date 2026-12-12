@@ -37,6 +37,7 @@ import { cn } from "~/components/lib/utils";
 import { scanHostColumns } from "~/components/scanner/ScanHostColumns";
 import { ScanNavigator } from "~/components/scanner/ScanNavigator";
 import { ScanControls } from "~/components/scanner/ScanControls";
+import { CollapsibleScanControls } from "~/components/scanner/CollapsibleScanControls";
 
 const ScannerContent: React.FC = () => {
   const router = useRouter();
@@ -245,63 +246,57 @@ const ScannerContent: React.FC = () => {
       <div className="space-y-6">
         {activeView === "scan" && (
           <>
-            {(!controlsCollapsed || !scanResults.scanResult) && (
-              <div
-                className={cn(
-                  "scanner-section-primary scanner-section-padding space-y-4 overflow-hidden transition-all duration-300 ease-in-out",
-                  controlsCollapsed && scanResults.scanResult
-                    ? "-mt-6 mb-0 max-h-0 py-0 opacity-0"
-                    : "max-h-[800px] opacity-100 animate-in fade-in-50 slide-in-from-top-2"
-                )}
-              >
-                {/* Collapsible Header - Only show when scan results exist */}
-                {scanResults.scanResult && (
-                  <button
-                    onClick={() => {
-                      setControlsCollapsed(true);
-                      if (typeof window !== "undefined") {
-                        localStorage.setItem(
-                          "scanner.controlsCollapsed",
-                          "true"
-                        );
-                      }
-                    }}
-                    className="flex w-full items-center justify-between text-left"
-                  >
-                    <h2 className="text-lg font-semibold text-violet-300">
-                      Scan Controls
-                    </h2>
-                    <ChevronUp className="h-4 w-4 text-violet-400" />
-                  </button>
-                )}
-                {!scanResults.scanResult && (
+            <CollapsibleScanControls
+              collapsed={controlsCollapsed}
+              hasScanResult={Boolean(scanResults.scanResult)}
+            >
+              {/* Collapsible Header - Only show when scan results exist */}
+              {scanResults.scanResult && (
+                <button
+                  onClick={() => {
+                    setControlsCollapsed(true);
+                    if (typeof window !== "undefined") {
+                      localStorage.setItem(
+                        "scanner.controlsCollapsed",
+                        "true"
+                      );
+                    }
+                  }}
+                  className="flex w-full items-center justify-between text-left"
+                >
                   <h2 className="text-lg font-semibold text-violet-300">
                     Scan Controls
                   </h2>
-                )}
+                  <ChevronUp className="h-4 w-4 text-violet-400" />
+                </button>
+              )}
+              {!scanResults.scanResult && (
+                <h2 className="text-lg font-semibold text-violet-300">
+                  Scan Controls
+                </h2>
+              )}
 
-                <ScanControls
-                  initialTargets={initialTargetsFromUrl}
-                  onTargetsChange={handleTargetsChange}
-                  selectedProfile={selectedProfile}
-                  onProfileChange={setSelectedProfile}
-                  handleScan={handleScan}
-                  handleStopScan={handleStopScan}
-                  handleForceStop={handleForceStop}
-                  handleResetScan={handleResetScan}
-                  isLoading={isLoading}
-                  isStopping={isStopping}
-                  stopStage={stopStage}
-                  scanResult={scanResults.scanResult ?? null}
-                  stopError={stopError ?? null}
-                  parsedTargets={parsedTargets}
-                  isProfileAgentEnabled={isProfileAgentEnabled}
-                  isProfileAgentOnly={isProfileAgentOnly}
-                  advancedAgentConfig={advancedAgentConfig}
-                  setAdvancedAgentConfig={setAdvancedAgentConfig}
-                />
-              </div>
-            )}
+              <ScanControls
+                initialTargets={initialTargetsFromUrl}
+                onTargetsChange={handleTargetsChange}
+                selectedProfile={selectedProfile}
+                onProfileChange={setSelectedProfile}
+                handleScan={handleScan}
+                handleStopScan={handleStopScan}
+                handleForceStop={handleForceStop}
+                handleResetScan={handleResetScan}
+                isLoading={isLoading}
+                isStopping={isStopping}
+                stopStage={stopStage}
+                scanResult={scanResults.scanResult ?? null}
+                stopError={stopError ?? null}
+                parsedTargets={parsedTargets}
+                isProfileAgentEnabled={isProfileAgentEnabled}
+                isProfileAgentOnly={isProfileAgentOnly}
+                advancedAgentConfig={advancedAgentConfig}
+                setAdvancedAgentConfig={setAdvancedAgentConfig}
+              />
+            </CollapsibleScanControls>
 
             {error && unconfirmedScanId !== scanResults.scanResult?.id && (
               <p role="alert" className="rounded-lg bg-red-900/30 px-4 py-3 text-sm text-red-200">

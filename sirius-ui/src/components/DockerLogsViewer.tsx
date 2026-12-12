@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { api } from "~/utils/api";
 import {
   Card,
   CardContent,
@@ -52,9 +53,6 @@ interface DockerLogsData {
 export const DockerLogsViewer: React.FC<DockerLogsViewerProps> = ({
   className,
 }) => {
-  const [data, setData] = useState<DockerLogsData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [selectedContainer, setSelectedContainer] = useState<string>("all");
   const [lines, setLines] = useState<string>("100");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -62,144 +60,36 @@ export const DockerLogsViewer: React.FC<DockerLogsViewerProps> = ({
   const [autoRefresh, setAutoRefresh] = useState<boolean>(false);
   const [refreshInterval, setRefreshInterval] = useState<string>("30");
 
-  // Mock data for fallback
-  const generateMockData = (): DockerLogsData => {
-    const now = new Date();
-    return {
-      logs: [
-        {
-          container: "sirius-api",
-          timestamp: new Date(now.getTime() - 1 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "🚀 Sirius API starting on port 9001...",
-        },
-        {
-          container: "sirius-api",
-          timestamp: new Date(now.getTime() - 2 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "✅ PostgreSQL database connection established",
-        },
-        {
-          container: "sirius-ui",
-          timestamp: new Date(now.getTime() - 3 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "Ready - started server on 0.0.0.0:3000",
-        },
-        {
-          container: "sirius-engine",
-          timestamp: new Date(now.getTime() - 4 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "Scanner service initialized successfully",
-        },
-        {
-          container: "sirius-postgres",
-          timestamp: new Date(now.getTime() - 5 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "database system is ready to accept connections",
-        },
-        {
-          container: "sirius-valkey",
-          timestamp: new Date(now.getTime() - 6 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "Valkey server started, ready to accept connections",
-        },
-        {
-          container: "sirius-rabbitmq",
-          timestamp: new Date(now.getTime() - 7 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "Server startup complete; 0 plugins started.",
-        },
-        {
-          container: "sirius-api",
-          timestamp: new Date(now.getTime() - 8 * 60 * 1000).toISOString(),
-          level: "WARN",
-          message: "High memory usage detected in container",
-        },
-        {
-          container: "sirius-engine",
-          timestamp: new Date(now.getTime() - 9 * 60 * 1000).toISOString(),
-          level: "ERROR",
-          message: "Failed to connect to external service: timeout",
-        },
-        {
-          container: "sirius-ui",
-          timestamp: new Date(now.getTime() - 10 * 60 * 1000).toISOString(),
-          level: "INFO",
-          message: "Next.js application compiled successfully",
-        },
-      ],
-      summary: {
-        total_logs: 10,
-        containers: [
-          "sirius-api",
-          "sirius-ui",
-          "sirius-engine",
-          "sirius-postgres",
-          "sirius-valkey",
-          "sirius-rabbitmq",
-        ],
-      },
-      timestamp: now.toISOString(),
-      container: "all",
-      lines: "100",
-    };
-  };
+  const parsedLines = Math.min(500, Math.max(1, parseInt(lines, 10) || 100));
+  const {
+    data: queryData,
+    isLoading: loading,
+    isFetching,
+    error: queryError,
+    refetch,
+  } = api.system.getContainerLogs.useQuery(
+    {
+      container: selectedContainer || "all",
+      lines: parsedLines,
+    },
+    {
+      refetchInterval: autoRefresh
+        ? (parseInt(refreshInterval, 10) || 30) * 1000
+        : false,
+      retry: false,
+    },
+  );
 
-  const loadDockerLogs = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      // Build query parameters
-      const params = new URLSearchParams();
-      if (selectedContainer !== "all") {
-        params.append("container", selectedContainer);
+  const data: DockerLogsData | null = queryData
+    ? {
+        ...queryData,
+        lines: String(queryData.lines),
       }
-      params.append("lines", lines);
-
-      // Fetch real Docker logs from API
-      const response = await fetch(
-        `${
-          process.env.NEXT_PUBLIC_SIRIUS_API_URL || "http://localhost:9001"
-        }/api/v1/system/logs?${params.toString()}`
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const apiData = await response.json();
-
-      setData(apiData);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load Docker logs"
-      );
-      console.error("Failed to load Docker logs:", err);
-
-      // Fallback to mock data on error
-      const mockData = generateMockData();
-      setData(mockData);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadDockerLogs();
-  }, [selectedContainer, lines]);
-
-  // Auto-refresh functionality
-  useEffect(() => {
-    if (!autoRefresh) return;
-
-    const interval = setInterval(() => {
-      loadDockerLogs();
-    }, parseInt(refreshInterval) * 1000);
-
-    return () => clearInterval(interval);
-  }, [autoRefresh, refreshInterval, selectedContainer, lines]);
+    : null;
+  const error = queryError?.message ?? null;
 
   const handleRefresh = () => {
-    loadDockerLogs();
+    void refetch();
   };
 
   const getLevelBadgeVariant = (level: string) => {
@@ -244,12 +134,12 @@ export const DockerLogsViewer: React.FC<DockerLogsViewerProps> = ({
 
   // Filter logs based on search term
   const filteredLogs =
-    data?.logs.filter(
+    (data?.logs ?? []).filter(
       (log) =>
-        log.message.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        log.container.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        log.level.toLowerCase().includes(searchTerm.toLowerCase())
-    ) || [];
+        (log.message ?? "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (log.container ?? "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (log.level ?? "").toLowerCase().includes(searchTerm.toLowerCase())
+    );
 
   const downloadLogs = () => {
     if (!data) return;
@@ -304,9 +194,13 @@ export const DockerLogsViewer: React.FC<DockerLogsViewerProps> = ({
             <Download className="mr-2 h-4 w-4" />
             Download
           </Button>
-          <Button onClick={handleRefresh} disabled={loading} variant="outline">
+          <Button
+            onClick={handleRefresh}
+            disabled={loading || isFetching}
+            variant="outline"
+          >
             <RefreshCw
-              className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`}
+              className={`mr-2 h-4 w-4 ${loading || isFetching ? "animate-spin" : ""}`}
             />
             Refresh
           </Button>
@@ -337,11 +231,13 @@ export const DockerLogsViewer: React.FC<DockerLogsViewerProps> = ({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Containers</SelectItem>
-              {data?.summary.containers.map((container) => (
-                <SelectItem key={container} value={container}>
-                  {container}
-                </SelectItem>
-              ))}
+              {(data?.summary?.containers ?? [])
+                .filter((container) => Boolean(container))
+                .map((container) => (
+                  <SelectItem key={container} value={container}>
+                    {container}
+                  </SelectItem>
+                ))}
             </SelectContent>
           </Select>
         </div>
@@ -357,7 +253,6 @@ export const DockerLogsViewer: React.FC<DockerLogsViewerProps> = ({
               <SelectItem value="100">100</SelectItem>
               <SelectItem value="200">200</SelectItem>
               <SelectItem value="500">500</SelectItem>
-              <SelectItem value="1000">1000</SelectItem>
             </SelectContent>
           </Select>
         </div>

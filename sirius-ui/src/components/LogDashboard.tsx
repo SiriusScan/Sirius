@@ -25,27 +25,16 @@ interface LogDashboardProps {
   className?: string;
 }
 
+const ALL_FILTER_VALUE = '__all__';
+
 export const LogDashboard: React.FC<LogDashboardProps> = ({ className }) => {
   const [offset, setOffset] = useState(0);
   const [limit] = useState(50);
 
   // Filters
-  const [serviceFilter, setServiceFilter] = useState<string>('');
-  const [levelFilter, setLevelFilter] = useState<string>('');
+  const [serviceFilter, setServiceFilter] = useState<string>(ALL_FILTER_VALUE);
+  const [levelFilter, setLevelFilter] = useState<string>(ALL_FILTER_VALUE);
   const [searchQuery, setSearchQuery] = useState<string>('');
-
-  // Get unique services and levels from logs
-  const availableServices = useMemo(() => {
-    const services = new Set<string>();
-    logs.forEach(log => services.add(log.service));
-    return Array.from(services).sort();
-  }, [logs]);
-
-  const availableLevels = useMemo(() => {
-    const levels = new Set<string>();
-    logs.forEach(log => levels.add(log.level));
-    return Array.from(levels).sort();
-  }, [logs]);
 
   // Build request object
   const request: LogRetrievalRequest = useMemo(() => {
@@ -54,8 +43,12 @@ export const LogDashboard: React.FC<LogDashboardProps> = ({ className }) => {
       offset,
     };
 
-    if (serviceFilter) req.service = serviceFilter;
-    if (levelFilter) req.level = levelFilter;
+    if (serviceFilter && serviceFilter !== ALL_FILTER_VALUE) {
+      req.service = serviceFilter;
+    }
+    if (levelFilter && levelFilter !== ALL_FILTER_VALUE) {
+      req.level = levelFilter;
+    }
     if (searchQuery.trim()) req.search = searchQuery.trim();
 
     return req;
@@ -85,11 +78,37 @@ export const LogDashboard: React.FC<LogDashboardProps> = ({ className }) => {
     refetch: refetchStats,
   } = api.logs.stats.useQuery(undefined, { refetchInterval: 30000 });
 
-  const logs = (logsData?.logs ?? []) as LogEntry[];
+  const logs = useMemo(
+    () => (logsData?.logs ?? []) as LogEntry[],
+    [logsData?.logs],
+  );
   const total = logsData?.total ?? 0;
   const loading = logsLoading;
   const error = logsQueryError?.message ?? null;
   const statsTyped = stats as LogStatsResponse | null | undefined;
+
+  // Get unique services and levels from logs and stats
+  const availableServices = useMemo(() => {
+    const services = new Set<string>();
+    logs.forEach((log) => {
+      if (log.service) services.add(log.service);
+    });
+    Object.keys(statsTyped?.service_stats ?? {}).forEach((service) => {
+      if (service) services.add(service);
+    });
+    return Array.from(services).sort();
+  }, [logs, statsTyped?.service_stats]);
+
+  const availableLevels = useMemo(() => {
+    const levels = new Set<string>();
+    logs.forEach((log) => {
+      if (log.level) levels.add(log.level);
+    });
+    Object.keys(statsTyped?.level_stats ?? {}).forEach((level) => {
+      if (level) levels.add(level);
+    });
+    return Array.from(levels).sort();
+  }, [logs, statsTyped?.level_stats]);
 
   // Handle pagination
   const handlePreviousPage = () => {
@@ -112,8 +131,8 @@ export const LogDashboard: React.FC<LogDashboardProps> = ({ className }) => {
 
   // Clear filters
   const clearFilters = () => {
-    setServiceFilter('');
-    setLevelFilter('');
+    setServiceFilter(ALL_FILTER_VALUE);
+    setLevelFilter(ALL_FILTER_VALUE);
     setSearchQuery('');
     setOffset(0);
   };
@@ -167,7 +186,7 @@ export const LogDashboard: React.FC<LogDashboardProps> = ({ className }) => {
               <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Services</h3>
             </div>
             <div className="p-4 md:p-6">
-              <div className="text-2xl font-bold">{Object.keys(statsTyped.service_stats).length}</div>
+              <div className="text-2xl font-bold">{Object.keys(statsTyped?.service_stats ?? {}).length}</div>
             </div>
           </div>
 
@@ -207,12 +226,18 @@ export const LogDashboard: React.FC<LogDashboardProps> = ({ className }) => {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="space-y-2">
               <label className="text-sm font-medium">Service</label>
-              <Select value={serviceFilter} onValueChange={setServiceFilter}>
+              <Select
+                value={serviceFilter}
+                onValueChange={(value) => {
+                  setServiceFilter(value);
+                  setOffset(0);
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="All services" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">All services</SelectItem>
+                  <SelectItem value={ALL_FILTER_VALUE}>All services</SelectItem>
                   {availableServices.map(service => (
                     <SelectItem key={service} value={service}>
                       {service}
@@ -224,12 +249,18 @@ export const LogDashboard: React.FC<LogDashboardProps> = ({ className }) => {
 
             <div className="space-y-2">
               <label className="text-sm font-medium">Level</label>
-              <Select value={levelFilter} onValueChange={setLevelFilter}>
+              <Select
+                value={levelFilter}
+                onValueChange={(value) => {
+                  setLevelFilter(value);
+                  setOffset(0);
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="All levels" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">All levels</SelectItem>
+                  <SelectItem value={ALL_FILTER_VALUE}>All levels</SelectItem>
                   {availableLevels.map(level => (
                     <SelectItem key={level} value={level}>
                       {level}

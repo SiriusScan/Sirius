@@ -61,6 +61,33 @@ const observationsSchema = z.object({
   }),
 });
 
+export interface ContainerLogEntry {
+  container: string;
+  timestamp: string;
+  level: string;
+  message: string;
+}
+
+export interface ContainerLogsResponse {
+  message?: string;
+  timestamp: string;
+  container: string;
+  lines: string | number;
+  logs: ContainerLogEntry[];
+  summary: {
+    total_logs: number;
+    containers: string[];
+  };
+}
+
+export interface AdminCommandResponse {
+  message: string;
+  request_id: string;
+  action: string;
+  container: string;
+  timestamp: string;
+}
+
 export const systemRouter = createTRPCRouter({
   resources: protectedProcedure.query(async () => {
     try {
@@ -76,7 +103,20 @@ export const systemRouter = createTRPCRouter({
 
   health: protectedProcedure.query(async () => {
     try {
-      const { data } = await apiClient.get<SystemHealthResponse>("/api/v1/system/health");
+      const { data } = await apiClient.get<SystemHealthResponse>(
+        "/api/v1/system/health",
+        {
+          validateStatus: (status) => status === 200 || status === 503,
+        },
+      );
+      if (
+        !data ||
+        typeof data !== "object" ||
+        !("services" in data) ||
+        !data.services
+      ) {
+        throw new Error("Invalid health payload");
+      }
       return data;
     } catch {
       throw new TRPCError({
@@ -85,4 +125,54 @@ export const systemRouter = createTRPCRouter({
       });
     }
   }),
+
+  getContainerLogs: protectedProcedure
+    .input(
+      z.object({
+        container: z.string().min(1),
+        lines: z.number().int().min(1).max(500).optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      try {
+        const params: Record<string, string | number> = {
+          container: input.container,
+        };
+        if (input.lines !== undefined) {
+          params.lines = input.lines;
+        }
+        const { data } = await apiClient.get<ContainerLogsResponse>(
+          "/api/v1/system/logs",
+          { params },
+        );
+        return data;
+      } catch {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Container logs are unavailable.",
+        });
+      }
+    }),
+
+  adminCommand: protectedProcedure
+    .input(
+      z.object({
+        action: z.enum(["restart"]),
+        container_name: z.string().min(1),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      try {
+        const { data } = await apiClient.post<AdminCommandResponse>(
+          "/api/v1/admin/command",
+          input,
+        );
+        return data;
+      } catch {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to send admin command.",
+        });
+      }
+    }),
 });

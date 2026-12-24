@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { recordAgentDispatch } from "./agent-scan-dispatch";
+import {
+  recordAgentDispatch,
+  recordAgentDispatchTerminal,
+} from "./agent-scan-dispatch";
 
 function encode(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString("base64");
@@ -144,4 +147,33 @@ test("contention is bounded without falling back to an unconditional write", asy
     },
   }, "scan-a", ["agent-a"]), /Current scan kept changing/);
   assert.equal(attempts, 8);
+});
+
+test("recordAgentDispatchTerminal finalizes agent sub-scan when 0 agents connected and completes scan once network finishes", async () => {
+  // Case 1: network still running -> only agent transitions to completed
+  const activeBoth = scan();
+  const s1 = fixture(encode(activeBoth));
+  await recordAgentDispatchTerminal(s1, "scan-a", "completed", () => "2026-12-12T02:35:00Z");
+  const after1 = JSON.parse(Buffer.from((await s1.read())!, "base64").toString("utf-8"));
+  assert.equal(after1.status, "running");
+  assert.equal(after1.sub_scans.agent.status, "completed");
+
+  // Case 2: network already completed -> top-level scan transitions to completed with end_time
+  const netDone = scan();
+  netDone.sub_scans.network.status = "completed";
+  const s2 = fixture(encode(netDone));
+  await recordAgentDispatchTerminal(s2, "scan-a", "completed", () => "2026-12-12T02:35:00Z");
+  const after2 = JSON.parse(Buffer.from((await s2.read())!, "base64").toString("utf-8"));
+  assert.equal(after2.status, "completed");
+  assert.equal(after2.end_time, "2026-12-12T02:35:00Z");
+  assert.equal(after2.sub_scans.agent.status, "completed");
+
+  // Case 3: agent-only failed -> top-level scan transitions to failed
+  const agentOnly = scan();
+  agentOnly.sub_scans.network.enabled = false;
+  const s3 = fixture(encode(agentOnly));
+  await recordAgentDispatchTerminal(s3, "scan-a", "failed", () => "2026-12-12T02:35:00Z");
+  const after3 = JSON.parse(Buffer.from((await s3.read())!, "base64").toString("utf-8"));
+  assert.equal(after3.status, "failed");
+  assert.equal(after3.sub_scans.agent.status, "failed");
 });

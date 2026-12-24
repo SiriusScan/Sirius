@@ -6,10 +6,11 @@ on:
       - "docker-compose*.yaml"
       - ".github/workflows/validate-docker-config.yml"
   push:
-    branches: [main, develop]
+    branches: [main, "release/*"]
     paths:
       - "docker-compose*.yaml"
       - ".github/workflows/validate-docker-config.yml"
+  workflow_dispatch:
 
 jobs:
   validate-docker-config:
@@ -20,74 +21,56 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Validate docker-compose.override.yaml
+      - name: Validate Docker Compose configurations
         run: |
-          echo "🔍 Validating docker-compose.override.yaml configuration..."
+          set -euo pipefail
 
-          # Check if volume mounts in sirius-engine are commented out
-          if grep -E "^\s*-\s+\.\./minor-projects/" docker-compose.override.yaml; then
-            echo "❌ FAIL: Volume mounts are uncommented in docker-compose.override.yaml"
-            echo "Found uncommented volume mounts:"
-            grep -E "^\s*-\s+\.\./minor-projects/" docker-compose.override.yaml
-            echo ""
-            echo "💡 These should be commented out with '#' to prevent accidental commits"
-            echo "💡 Use docker-compose.local.yaml for local development overrides"
-            exit 1
-          fi
+          export POSTGRES_PASSWORD="ci-validate-postgres-password"
+          export NEXTAUTH_SECRET="ci-validate-nextauth-secret"
+          export INITIAL_ADMIN_PASSWORD="ci-validate-admin-password"
+          export DATABASE_URL="postgresql://postgres:ci-validate-postgres-password@sirius-postgres:5432/sirius"
+          export RABBITMQ_DEFAULT_USER="sirius"
+          export RABBITMQ_DEFAULT_PASS="ci-validate-rabbitmq-password"
+          export RABBITMQ_URL="amqp://sirius:ci-validate-rabbitmq-password@sirius-rabbitmq:5672/"
 
-          # Check that the commented examples exist
-          if ! grep -E "^\s*#\s*-\s+\.\./minor-projects/" docker-compose.override.yaml; then
-            echo "⚠️  WARNING: No commented volume mount examples found"
-            echo "💡 Consider adding commented examples for developer reference"
-          fi
+          mkdir -p secrets
+          printf '%s\n' "ci-validate-api-key" > secrets/sirius_api_key.txt
+          printf '%s\n' "ci-validate-cert" > secrets/grpc-server.crt
+          printf '%s\n' "ci-validate-key" > secrets/grpc-server.key
+          trap 'rm -f secrets/sirius_api_key.txt secrets/grpc-server.crt secrets/grpc-server.key' EXIT
 
-          echo "✅ docker-compose.override.yaml validation passed"
+          echo "Validating base docker-compose.yaml..."
+          docker compose -f docker-compose.yaml config --quiet
+
+          echo "Validating docker-compose.yaml + docker-compose.prod.yaml..."
+          docker compose -f docker-compose.yaml -f docker-compose.prod.yaml config --quiet
+
+          echo "Validating docker-compose.yaml + docker-compose.dev.yaml..."
+          docker compose -f docker-compose.yaml -f docker-compose.dev.yaml config --quiet
+
+          echo "Validating docker-compose.yaml + docker-compose.build.yaml..."
+          docker compose -f docker-compose.yaml -f docker-compose.build.yaml config --quiet
+
+          echo "All Docker Compose configurations rendered cleanly."
 
       - name: Validate no local files committed
         run: |
-          echo "🔍 Checking for accidentally committed local files..."
+          set -euo pipefail
+          echo "Checking for accidentally committed local files..."
 
-          # Check if any local override files were committed
           if [ -f "docker-compose.local.yaml" ]; then
-            echo "❌ FAIL: docker-compose.local.yaml should not be committed"
-            echo "💡 This file is for local development only and should be git-ignored"
+            echo "::error::docker-compose.local.yaml should not be committed (git-ignored local override)"
             exit 1
           fi
 
-          # Check for any other local override patterns
           if ls docker-compose.*.local.yaml 2>/dev/null; then
-            echo "❌ FAIL: Local docker-compose files found:"
-            ls docker-compose.*.local.yaml
-            echo "💡 These files should be git-ignored"
+            echo "::error::Local docker-compose override files should not be committed"
             exit 1
           fi
 
-          echo "✅ No local override files found in repository"
-
-      - name: Validate no outdated template files
-        run: |
-          echo "🔍 Checking for outdated template files..."
-
-          # Check for old template files that should not exist
           if [ -f "docker-compose.local.example.yaml" ]; then
-            echo "❌ FAIL: docker-compose.local.example.yaml is an outdated template"
-            echo "💡 This file is from an old implementation and should be removed"
+            echo "::error::docker-compose.local.example.yaml is an outdated template and should not exist"
             exit 1
           fi
 
-          echo "✅ No outdated template files found"
-
-      - name: Summary
-        if: success()
-        run: |
-          echo "🎉 All Docker configuration validations passed!"
-          echo ""
-          echo "📋 What was validated:"
-          echo "  ✅ Volume mounts are properly commented in docker-compose.override.yaml"
-          echo "  ✅ No local override files accidentally committed"
-          echo "  ✅ No outdated template files found"
-          echo ""
-          echo "💡 For local development, developers should:"
-          echo "  1. Run './scripts/dev-setup.sh init' to create local overrides"
-          echo "  2. Edit docker-compose.local.yaml (git-ignored) for their needs"
-          echo "  3. Use './scripts/dev-setup.sh start-extended' for extended development"
+          echo "No local override or outdated template files found in repository."

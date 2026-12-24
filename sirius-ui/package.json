@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "build": "npx next build",
-    "dev": "npx next dev",
-    "postinstall": "npx prisma generate",
+    "dev": "UI_DATABASE_URL=${UI_DATABASE_URL:-file:./dev.db} npx next dev",
+    "postinstall": "UI_DATABASE_URL=${UI_DATABASE_URL:-file:./dev.db} npx prisma generate",
     "lint": "npx lint",
     "test:network-inventory": "tsx --test src/utils/networkInventory.test.tsx",
     "test:capabilities": "tsx src/contracts/capabilities.test.ts",
@@ -14,9 +14,11 @@
     "test:terminal-logging": "tsx --test src/utils/api-logger.test.ts",
     "test:user-profile": "tsx --test src/server/api/routers/user.test.ts",
     "test:scanner-cancellation": "tsx --test src/server/api/routers/scanner-cancellation.test.ts",
+    "test:scanner-controls": "tsx src/components/scanner/CollapsibleScanControls.test.tsx",
+    "test:release-ui-fixes": "tsx --test src/server/api/routers/system.test.ts src/server/api/routers/host-ports.test.ts src/server/api/routers/agent-templates.test.ts src/components/vulnerability/VulnSummary.test.ts src/utils/auth.test.ts src/components/dashboard/RecentActivityTimeline.test.ts src/hooks/useStartScan.test.ts",
     "test:scribe-modules": "tsx --test src/utils/nseScriptIds.test.ts src/utils/scribeModules.test.ts src/utils/scribePolicyArgs.test.ts src/components/scanner/templates/ScribePolicySettings.test.tsx src/utils/vulnerabilityIds.test.ts src/utils/riskScoreCalculator.test.ts src/utils/scanDataMapping.test.ts src/server/api/shared/pathSegment.test.ts src/server/api/routers/storeKeyAccess.test.ts src/server/api/routers/scanner-modules.test.ts src/components/host/hostFindings.test.ts src/components/vulnerability/HostEvidence.test.tsx src/components/shared/SourceBadge.test.ts",
     "test:extensions": "npm run test:capabilities && npm run test:ui-extensions && npm run test:server-extensions",
-    "start": "npx next start"
+    "start": "UI_DATABASE_URL=${UI_DATABASE_URL:-file:./dev.db} npx next start"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.3.1",

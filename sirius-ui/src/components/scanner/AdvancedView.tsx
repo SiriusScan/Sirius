@@ -14,8 +14,8 @@ const AdvancedView: React.FC<AdvancedViewProps> = ({
 }) => {
   const [activeScanner, setActiveScanner] = useState<ScannerType>("nmap");
 
-  // Agent settings (wired to scan execution)
-  const [agentSyncEnabled, setAgentSyncEnabled] = useState(true);
+  // Agent settings (opt-in override; do not force agent scans merely by opening Advanced)
+  const [agentSyncEnabled, setAgentSyncEnabled] = useState(false);
   const [agentScanMode, setAgentScanMode] = useState("comprehensive");
   const [agentTimeout, setAgentTimeout] = useState(300);
   const [agentConcurrency, setAgentConcurrency] = useState(3);

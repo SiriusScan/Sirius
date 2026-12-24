@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,22 +35,19 @@ func SDKLoggingMiddleware() fiber.Handler {
 		}
 
 		if shouldLog && !strings.Contains(c.Path(), "/api/v1/logs") {
-			// Prepare metadata
+			contentLength := c.Get("Content-Length")
+			if contentLength == "" {
+				contentLength = strconv.Itoa(len(c.Body()))
+			}
+
+			// Prepare non-sensitive metadata (never record raw request bodies).
 			metadata := map[string]interface{}{
 				"request_id":     requestID,
 				"method":         c.Method(),
 				"path":           c.Path(),
 				"status_code":    c.Response().StatusCode(),
 				"duration_ms":    durationMs,
-				"remote_ip":      c.IP(),
-				"user_agent":     c.Get("User-Agent"),
-				"content_length": c.Get("Content-Length"),
-				"response_size":  len(c.Response().Body()),
-			}
-
-			// Add request body for small requests
-			if c.Body() != nil && len(c.Body()) < 1024 {
-				metadata["request_body"] = string(c.Body())
+				"content_length": contentLength,
 			}
 
 			// Prepare context

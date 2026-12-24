@@ -18,6 +18,16 @@ const config = {
     pagesBufferLength: 2,
   },
 
+  async redirects() {
+    return [
+      {
+        source: "/host",
+        destination: "/environment",
+        permanent: false,
+      },
+    ];
+  },
+
   /**
    * If you are using `appDir` then you must comment the below `i18n` config out.
    *

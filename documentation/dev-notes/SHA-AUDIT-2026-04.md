@@ -341,6 +341,26 @@ Upstream verification against the unchanged `app-scanner` pin
 `8ee6ea1635e80778688eb9fdce7c65388874e06a` passed `TestPublishedCoreCatalog`
 with `-race` (45/45) and 7/7 live hex loopbacks. SDK pins remain unchanged.
 
+### December 2026 hardening follow-up (`v1.3.1`)
+
+All component pins, utility binary pins across all six Dockerfiles, `sirius-api/go.mod(.prod)`, `docker-compose.build.yaml`, core manifest metadata, and `.github/workflows/ci.yml` fallbacks are synchronized to the following immutable revisions:
+
+| Component | Pin / Version | Commit SHA | Notes |
+| --- | --- | --- | --- |
+| `go-api` | `v0.0.39` | `7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60` | Used by `sirius-api` (`go.mod` / `go.mod.prod`), `sirius-migrate`, `app-scanner`, and `app-terminal` sibling checkout. |
+| `app-scanner` | pinned SHA | `8ee6ea1635e80778688eb9fdce7c65388874e06a` | Locks `go-api v0.0.39`, `pingpp v0.0.0-20261212013259-dfde490ccca2` (`dfde490ccca213f4a351894f0b227a075517bc7a`), and `scribe v1.143.0`, all verified via `go version -m scanner` in `sirius-engine/Dockerfile`. |
+| `app-terminal` | pinned SHA | `bd77d90025015b674ca9478a5773615c96c8d3ea` | Built with `GOWORK=off -mod=readonly` and clean `go.mod`/`go.sum` guard. |
+| `sirius-scripts` (`SIRIUS_NSE_COMMIT_SHA`) | pinned SHA | `d282a5e8c92c41b8fcce27eb036746a4bf342a9c` | Curated NSE and Scribe module repository. |
+| `app-agent` | pinned SHA | `33730853e8a3767eecfef1022692e289ce1307de` | Retains `go-api v0.0.24`, protocol `1.0.0`, admission `1.0.0`; built with `GOWORK=off -mod=readonly`. |
+| `app-system-monitor` | pinned SHA | `e1da594571c1282eafd2e4fb6c1fdb671fc497d9` | Synchronized across all 6 Dockerfiles and all 4 CI build jobs (`build-ui`, `build-api`, `build-engine`, `build-infra`). |
+| `app-administrator` | pinned SHA | `b156de9ebfa79f74c776187ac29f1016e5397a80` | Now explicitly checked out and enforced across `sirius-engine`, `sirius-api`, `sirius-ui` Dockerfiles and CI build jobs. |
+
+The scanner and `sirius-scripts` pins keep the newer revisions already on `main`
+(the `Wave 2` and `Scribe catalog` follow-ups above). The engine's `GO_API_COMMIT_SHA`
+and `sirius-api` move from `v0.0.38` to `v0.0.39`, which is the version the scanner
+already locks. `go-api v0.0.40` stays out: it adds migration 013, which has no down
+migration.
+
 ## Risk register
 
 - `**app-scanner` sed → source rewrite (Phase 2)** is the highest-risk

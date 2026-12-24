@@ -92,7 +92,7 @@ func Render(base *EnvFile, values map[string]string) string {
 			if !ok {
 				v = line.Value
 			}
-			b.WriteString(line.Key + "=" + v)
+			b.WriteString(line.Key + "=" + escapeEnvValue(v))
 			seen[line.Key] = struct{}{}
 		}
 		b.WriteString("\n")
@@ -108,7 +108,7 @@ func Render(base *EnvFile, values map[string]string) string {
 	if len(extra) > 0 {
 		b.WriteString("\n# Added by Sirius installer\n")
 		for _, k := range extra {
-			b.WriteString(k + "=" + values[k] + "\n")
+			b.WriteString(k + "=" + escapeEnvValue(values[k]) + "\n")
 		}
 	}
 
@@ -124,6 +124,18 @@ func splitEnvKV(raw string) (string, string, bool) {
 	if key == "" {
 		return "", "", false
 	}
-	val := strings.TrimSpace(raw[idx+1:])
+	val := unescapeEnvValue(strings.TrimSpace(raw[idx+1:]))
 	return key, val, true
+}
+
+// escapeEnvValue escapes literal '$' characters as '$$' so Docker Compose does
+// not treat password characters or URL components in .env as variable expansions.
+func escapeEnvValue(v string) string {
+	return strings.ReplaceAll(v, "$", "$$")
+}
+
+// unescapeEnvValue reverses Compose '$$' escaping when reading an existing .env
+// so repeated installer runs are idempotent and do not double-escape '$'.
+func unescapeEnvValue(v string) string {
+	return strings.ReplaceAll(v, "$$", "$")
 }

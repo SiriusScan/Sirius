@@ -28,6 +28,9 @@ LOG_FILE="$LOG_DIR/integration_test_$TIMESTAMP.log"
 export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-test-postgres-password}"
 export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-test-nextauth-secret}"
 export INITIAL_ADMIN_PASSWORD="${INITIAL_ADMIN_PASSWORD:-test-admin-password}"
+export RABBITMQ_DEFAULT_USER="${RABBITMQ_DEFAULT_USER:-sirius}"
+export RABBITMQ_DEFAULT_PASS="${RABBITMQ_DEFAULT_PASS:-test-rabbitmq-password}"
+export RABBITMQ_URL="${RABBITMQ_URL:-amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@sirius-rabbitmq:5672/}"
 INTERNAL_API_KEY_TEST_VALUE="${SIRIUS_INTERNAL_API_KEY_TEST_VALUE:-test-api-key}"
 
 # Environment variables for configuration

@@ -1,22 +1,29 @@
 #!/bin/bash
 
-# Enhanced startup script for sirius-engine v2.0 - Updated 2025-06-08T03:30:00Z
-# Handles both development (with volume mounts) and production (using built-in repos)
+# Enhanced startup script for sirius-engine v2.1
+# Handles both development (with volume mounts) and production (using compiled binaries)
 
-# Function to cleanup child processes
-cleanup() {
-    echo "Shutting down services..."
-    pkill -P $$
-    exit 0
+# Function to cleanup child processes with explicit exit code
+cleanup_and_exit() {
+    local exit_code=${1:-0}
+    echo "Shutting down services (exit code ${exit_code})..."
+    pkill -P $$ 2>/dev/null || true
+    exit "$exit_code"
 }
 
-# Function to check if a service is running
+# Handle clean termination signals (SIGTERM/SIGINT -> exit 0)
+handle_signal() {
+    echo "Received termination signal, shutting down cleanly..."
+    cleanup_and_exit 0
+}
+
+# Function to check if a core service is running (unexpected crash -> exit 1)
 check_service() {
     local service_name=$1
     local pid=$2
-    if ! kill -0 $pid 2>/dev/null; then
-        echo "$service_name failed to start or crashed"
-        cleanup
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "Error: $service_name failed to start or crashed unexpectedly"
+        cleanup_and_exit 1
     fi
 }
 
@@ -51,16 +58,23 @@ get_service_path() {
     local mount_path="/app-$service_name"
     local src_path="/app-$service_name-src"
     local built_path="/$service_name"
-    
+    local binary_name="$service_name"
+    if [ "$service_name" = "agent" ]; then
+        binary_name="server"
+    fi
+
+    # In production mode, always prefer compiled binaries in /app-<service>
+    if [ "${GO_ENV:-production}" = "production" ] && [ -d "$mount_path" ] && has_binary "$mount_path" "$binary_name"; then
+        echo "$mount_path"
     # Check if volume mount exists and has Go files (development mode with volume mount)
-    if [ -d "$mount_path" ] && [ -f "$mount_path/go.mod" ]; then
+    elif [ -d "$mount_path" ] && [ -f "$mount_path/go.mod" ]; then
+        echo "$mount_path"
+    # Check if compiled binary exists without a dev source mount
+    elif [ -d "$mount_path" ] && has_binary "$mount_path" "$binary_name"; then
         echo "$mount_path"
     # Check if source directory exists (development mode without volume mount)
     elif [ -d "$src_path" ] && [ -f "$src_path/go.mod" ]; then
         echo "$src_path"
-    # Check if production binary exists
-    elif [ -d "$mount_path" ] && has_binary "$mount_path" "$service_name"; then
-        echo "$mount_path"
     # Otherwise use built-in repository (development fallback)
     elif [ -d "$built_path" ] && [ -f "$built_path/go.mod" ]; then
         echo "$built_path"
@@ -69,8 +83,8 @@ get_service_path() {
     fi
 }
 
-# Trap SIGTERM and SIGINT
-trap cleanup SIGTERM SIGINT
+# Trap SIGTERM and SIGINT for clean exit 0
+trap handle_signal SIGTERM SIGINT
 
 echo "Starting Sirius Engine services..."
 echo "Environment: ${GO_ENV:-production}"
@@ -92,6 +106,20 @@ if [ -z "$SIRIUS_API_KEY" ]; then
     exit 1
 fi
 export SIRIUS_API_KEY
+
+# Support file-backed PostgreSQL password fallback when POSTGRES_PASSWORD is unset
+if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then
+    if [ ! -r "$POSTGRES_PASSWORD_FILE" ]; then
+        echo "Error: POSTGRES_PASSWORD_FILE is not readable: $POSTGRES_PASSWORD_FILE"
+        exit 1
+    fi
+    POSTGRES_PASSWORD="$(tr -d '\r\n' < "$POSTGRES_PASSWORD_FILE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [ -z "$POSTGRES_PASSWORD" ]; then
+        echo "Error: POSTGRES_PASSWORD_FILE is empty: $POSTGRES_PASSWORD_FILE"
+        exit 1
+    fi
+    export POSTGRES_PASSWORD
+fi
 
 validate_required_env() {
     local var_name=$1
@@ -119,7 +147,7 @@ validate_postgres_connection() {
 
     echo "Validating PostgreSQL connectivity with runtime credentials..."
     while [ "$attempt" -lt "$max_attempts" ]; do
-        if PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null 2>&1; then
+        if PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$POSTGRES_HOST" -p "${POSTGRES_PORT:-5432}" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" >/dev/null 2>&1; then
             echo "PostgreSQL connectivity validated."
             return 0
         fi
@@ -204,7 +232,8 @@ validate_required_binary "psql" "This release image is missing PostgreSQL client
 validate_postgres_connection
 validate_api_key_contract
 
-# Start system monitor if available
+# Start system monitor if available (non-fatal telemetry sidecar)
+SYSTEM_MONITOR_PID=""
 if [ -d "/system-monitor" ]; then
     echo "Starting system monitor..."
     cd /system-monitor
@@ -221,7 +250,7 @@ if [ -d "/system-monitor" ]; then
     SYSTEM_MONITOR_PID=$!
     sleep 2
     # Check if system monitor started, but don't fail if it didn't
-    if ! kill -0 $SYSTEM_MONITOR_PID 2>/dev/null; then
+    if ! kill -0 "$SYSTEM_MONITOR_PID" 2>/dev/null; then
         echo "Warning: System Monitor failed to start, but continuing with other services"
         SYSTEM_MONITOR_PID=""
     else
@@ -231,7 +260,8 @@ else
     echo "Warning: System monitor directory not found"
 fi
 
-# Start app administrator if available
+# Start app administrator if available (non-fatal administrative sidecar)
+ADMINISTRATOR_PID=""
 if [ -d "/app-administrator" ]; then
     echo "Starting app administrator..."
     cd /app-administrator
@@ -248,7 +278,7 @@ if [ -d "/app-administrator" ]; then
     ADMINISTRATOR_PID=$!
     sleep 1
     # Check if app administrator started, but don't fail if it didn't
-    if ! kill -0 $ADMINISTRATOR_PID 2>/dev/null; then
+    if ! kill -0 "$ADMINISTRATOR_PID" 2>/dev/null; then
         echo "Warning: App Administrator failed to start, but continuing with other services"
         ADMINISTRATOR_PID=""
     else
@@ -268,7 +298,8 @@ echo "  Scanner: $SCANNER_PATH"
 echo "  Terminal: $TERMINAL_PATH"
 echo "  Agent: $AGENT_PATH"
 
-# Start scanner service if path is available (non-fatal if it fails)
+# Start scanner service (core service: fail fast if missing or fails to start)
+SCANNER_PID=""
 if [ -n "$SCANNER_PATH" ]; then
     cd "$SCANNER_PATH"
     echo "Starting scanner service from $SCANNER_PATH..."
@@ -293,16 +324,18 @@ if [ -n "$SCANNER_PATH" ]; then
     fi
     SCANNER_PID=$!
     sleep 2
-    # Check if scanner started, but don't fail if it didn't
-    if ! kill -0 $SCANNER_PID 2>/dev/null; then
-        echo "Warning: Scanner failed to start, but continuing with other services"
-        SCANNER_PID=""
+    if ! kill -0 "$SCANNER_PID" 2>/dev/null; then
+        echo "Error: Scanner failed to start; aborting sirius-engine startup."
+        cleanup_and_exit 1
     fi
+    echo "Scanner started with PID: $SCANNER_PID"
 else
-    echo "Warning: Scanner service path not found"
+    echo "Error: Scanner service path not found; aborting sirius-engine startup."
+    cleanup_and_exit 1
 fi
 
-# Start terminal service if path is available  
+# Start terminal service if path is available
+TERMINAL_PID=""
 if [ -n "$TERMINAL_PATH" ]; then
     cd "$TERMINAL_PATH"
     echo "Starting terminal service from $TERMINAL_PATH..."
@@ -327,16 +360,18 @@ if [ -n "$TERMINAL_PATH" ]; then
     fi
     TERMINAL_PID=$!
     sleep 2
-    check_service "Terminal" $TERMINAL_PID
+    check_service "Terminal" "$TERMINAL_PID"
+    echo "Terminal started with PID: $TERMINAL_PID"
 else
     echo "Warning: Terminal service path not found"
 fi
 
-# Start agent service if path is available
-if [ -d "$AGENT_PATH" ] && [ -f "$AGENT_PATH/go.mod" ]; then
-    cd "$AGENT_PATH"
+# Start agent service if path is available (fail fast when GRPC_TRANSPORT=tls)
+AGENT_SERVER_PID=""
+if [ -n "$AGENT_PATH" ] && [ -d "$AGENT_PATH" ] && { has_binary "$AGENT_PATH" "server" || [ -f "$AGENT_PATH/go.mod" ]; }; then
     echo "Starting agent server from $AGENT_PATH..."
-    if [ "$GO_ENV" = "development" ]; then
+    if [ "$GO_ENV" = "development" ] && [ -f "$AGENT_PATH/go.mod" ]; then
+        cd "$AGENT_PATH"
         # Use air for hot reload if .air.toml exists AND air is installed
         if [ -f ".air.toml" ] && has_air; then
             echo "Starting agent server with air (hot reload enabled, development mode)"
@@ -354,39 +389,33 @@ if [ -d "$AGENT_PATH" ] && [ -f "$AGENT_PATH/go.mod" ]; then
     else
         # Keep runtime artifacts (e.g., command logs) in a writable location.
         cd /engine
-        # Production mode - start server binary
         if has_binary "$AGENT_PATH" "server"; then
             echo "Running production agent server binary"
             "$AGENT_PATH/server" < /dev/null &
             AGENT_SERVER_PID=$!
         else
             echo "Running agent server with go run (fallback)"
-            go run "$AGENT_PATH/cmd/server/main.go" < /dev/null &
+            cd "$AGENT_PATH"
+            go run cmd/server/main.go < /dev/null &
             AGENT_SERVER_PID=$!
         fi
     fi
     sleep 2
-    # Check if agent server started, but don't fail if it didn't
-    if ! kill -0 $AGENT_SERVER_PID 2>/dev/null; then
-        echo "Warning: Agent Server failed to start, but continuing with other services"
-        AGENT_SERVER_PID=""
-    else
-        echo "Agent server started with PID: $AGENT_SERVER_PID"
-    fi
-elif [ -d "$AGENT_PATH" ] && has_binary "$AGENT_PATH" "server"; then
-    cd /engine
-    echo "Starting agent server from $AGENT_PATH (binary only)..."
-    echo "Running production agent server binary"
-    "$AGENT_PATH/server" < /dev/null &
-    AGENT_SERVER_PID=$!
-    sleep 2
-    if ! kill -0 $AGENT_SERVER_PID 2>/dev/null; then
+    if ! kill -0 "$AGENT_SERVER_PID" 2>/dev/null; then
+        if [ "${GRPC_TRANSPORT:-}" = "tls" ]; then
+            echo "Error: Agent Server failed to start with GRPC_TRANSPORT=tls; aborting sirius-engine startup."
+            cleanup_and_exit 1
+        fi
         echo "Warning: Agent Server failed to start, but continuing with other services"
         AGENT_SERVER_PID=""
     else
         echo "Agent server started with PID: $AGENT_SERVER_PID"
     fi
 else
+    if [ "${GRPC_TRANSPORT:-}" = "tls" ]; then
+        echo "Error: Agent server path not found or invalid while GRPC_TRANSPORT=tls; aborting sirius-engine startup."
+        cleanup_and_exit 1
+    fi
     echo "Warning: Agent server path not found or invalid"
 fi
 
@@ -394,20 +423,28 @@ echo "Services started successfully. Monitoring..."
 
 # Monitor services
 while true; do
+    # Auxiliary sidecars: log warning on crash so active scans are never killed
     if [ -n "$SYSTEM_MONITOR_PID" ]; then
-        check_service "System Monitor" $SYSTEM_MONITOR_PID
+        if ! kill -0 "$SYSTEM_MONITOR_PID" 2>/dev/null; then
+            echo "Warning: System Monitor (PID $SYSTEM_MONITOR_PID) exited unexpectedly; continuing core engine services"
+            SYSTEM_MONITOR_PID=""
+        fi
     fi
     if [ -n "$ADMINISTRATOR_PID" ]; then
-        check_service "App Administrator" $ADMINISTRATOR_PID
+        if ! kill -0 "$ADMINISTRATOR_PID" 2>/dev/null; then
+            echo "Warning: App Administrator (PID $ADMINISTRATOR_PID) exited unexpectedly; continuing core engine services"
+            ADMINISTRATOR_PID=""
+        fi
     fi
+    # Core services: fail fast with exit code 1 so orchestrator restarts container
     if [ -n "$SCANNER_PID" ]; then
-        check_service "Scanner" $SCANNER_PID
+        check_service "Scanner" "$SCANNER_PID"
     fi
     if [ -n "$TERMINAL_PID" ]; then
-        check_service "Terminal" $TERMINAL_PID
+        check_service "Terminal" "$TERMINAL_PID"
     fi
     if [ -n "$AGENT_SERVER_PID" ]; then
-        check_service "Agent Server" $AGENT_SERVER_PID
+        check_service "Agent Server" "$AGENT_SERVER_PID"
     fi
     sleep 5
 done

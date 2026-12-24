@@ -11,6 +11,16 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$test_dir/project/scripts/verify-ghcr-
 printf '#!/usr/bin/env bash\nexit 0\n' > "$test_dir/project/scripts/verify-runtime-auth-contract.sh"
 cat > "$test_dir/bin/docker" <<'STUB'
 #!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = "sirius-installer" ]; then
+    mkdir -p secrets
+    printf 'POSTGRES_PASSWORD=stub\n' > .env
+    printf 'stub-api-key\n' > secrets/sirius_api_key.txt
+    printf 'stub-cert\n' > secrets/grpc-server.crt
+    printf 'stub-key\n' > secrets/grpc-server.key
+    break
+  fi
+done
 exit 0
 STUB
 cat > "$test_dir/bin/openssl" <<'STUB'

@@ -68,12 +68,13 @@ services:
       - NODE_ENV=development
       - NEXT_TELEMETRY_DISABLED=1
       # Override to use SQLite for authentication as defined in schema.prisma
+      - UI_DATABASE_URL=${UI_DATABASE_URL:-file:/app/prisma-data/dev.db}
       - DATABASE_URL=file:./dev.db
       - NEXTAUTH_SECRET=development-secret-key
       - NEXTAUTH_URL=http://localhost:3000
       - VALKEY_HOST=sirius-valkey
       - VALKEY_PORT=6379
-      - RABBITMQ_URL=amqp://guest:guest@sirius-rabbitmq:5672/
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required for development. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       - SIRIUS_API_URL=http://sirius-api:9001
       - NEXT_PUBLIC_SIRIUS_API_URL=http://localhost:9001
       - CONTAINER_NAME=sirius-ui
@@ -146,7 +147,7 @@ services:
       - POSTGRES_PORT=5432
       - VALKEY_HOST=sirius-valkey
       - VALKEY_PORT=6379
-      - RABBITMQ_URL=amqp://guest:guest@sirius-rabbitmq:5672/
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required for development. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       - LOG_LEVEL=info
       - CONTAINER_NAME=sirius-api
       - SIRIUS_API_KEY_FILE=${SIRIUS_API_KEY_FILE:-/run/secrets/sirius_api_key}
@@ -159,12 +160,12 @@ services:
     image: sirius-sirius-engine:dev
     pull_policy: never
     # Uses bridge networking (from base compose) with explicit port mapping:
-    #   5174:5174  - Engine main port
     #   50051:50051 - Agent gRPC port
     # This allows native agents on the host to connect via localhost:50051
-    # Required for ICMP probes in ping++ fingerprinting
+    # Required for ICMP probes and privileged Nmap/ping++ fingerprinting
     cap_add:
       - NET_RAW
+      - NET_ADMIN
     volumes:
       - ./sirius-engine:/engine
       # Mount start scripts for hot reload of startup changes
@@ -184,8 +185,9 @@ services:
       - ../minor-projects/app-administrator:/app-administrator
     environment:
       - GO_ENV=development
-      - ENGINE_MAIN_PORT=5174
-      - GRPC_AGENT_PORT=50051
+      - GRPC_AGENT_PORT=${GRPC_AGENT_PORT:-50051}
+      - SERVER_ADDRESS=:${GRPC_AGENT_PORT:-50051}
+      - NMAP_PRIVILEGED=1
       - POSTGRES_HOST=sirius-postgres
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required for development. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
@@ -193,7 +195,7 @@ services:
       - POSTGRES_PORT=5432
       - VALKEY_HOST=sirius-valkey
       - VALKEY_PORT=6379
-      - RABBITMQ_URL=amqp://guest:guest@sirius-rabbitmq:5672/
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required for development. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
       - LOG_LEVEL=info
       # Scanner/agent API base (canonical SIRIUS_API_URL; API_BASE_URL mirrors it in base compose)
       - SIRIUS_API_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
@@ -201,7 +203,7 @@ services:
       - NSE_REPO_URL=${NSE_REPO_URL:-https://github.com/SiriusScan/sirius-scripts.git}
       - NSE_REPO_REF=${NSE_REPO_REF:-main}
       - NSE_SYNC_INTERVAL=${NSE_SYNC_INTERVAL:-1h}
-      - NSE_AUTO_UPDATE=${NSE_AUTO_UPDATE:-true}
+      - NSE_AUTO_UPDATE=${NSE_AUTO_UPDATE:-false}
       - NSE_BASE_PATH=${NSE_BASE_PATH:-/sirius-scripts}
       - AGENT_ID=sirius-engine
       - HOST_ID=sirius-engine

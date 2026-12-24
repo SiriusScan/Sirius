@@ -132,10 +132,17 @@ export const HostNetwork: React.FC<HostNetworkProps> = ({ host }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-violet-500/5">
-                {ports
-                  .sort((a, b) => a.number - b.number)
+                {[...ports]
+                  .sort(
+                    (a, b) =>
+                      a.number - b.number ||
+                      (a.protocol ?? "tcp").localeCompare(b.protocol ?? "tcp"),
+                  )
                   .map((port: DeduplicatedPort) => (
-                    <tr key={port.number} className="text-gray-300">
+                    <tr
+                      key={`${port.protocol ?? "tcp"}:${port.number}`}
+                      className="text-gray-300"
+                    >
                       <td className="py-1.5 pr-4 font-mono font-medium text-white">
                         {port.number}
                       </td>

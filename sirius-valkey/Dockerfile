@@ -5,13 +5,18 @@
 # are temporarily unavailable.
 FROM golang:1.24-alpine AS go-binaries
 
-ARG APP_SYSTEM_MONITOR_COMMIT_SHA=abbeea729b909a239a376806f5b3541bc3b585bc
+ENV GOPROXY=https://proxy.golang.org,direct
+ENV GOWORK=off
+
+ARG APP_SYSTEM_MONITOR_COMMIT_SHA=e1da594571c1282eafd2e4fb6c1fdb671fc497d9
 RUN apk add --no-cache git ca-certificates tzdata && \
     git clone https://github.com/SiriusScan/app-system-monitor.git /tmp/system-monitor && \
     cd /tmp/system-monitor && \
     git checkout ${APP_SYSTEM_MONITOR_COMMIT_SHA} && \
     go mod download && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /usr/local/bin/system-monitor main.go && \
+    git diff --exit-code -- go.mod go.sum && \
+    CGO_ENABLED=0 GOOS=linux go build -mod=readonly -ldflags="-w -s" -o /usr/local/bin/system-monitor main.go && \
+    git diff --exit-code -- go.mod go.sum && \
     rm -rf /tmp/system-monitor
 
 FROM valkey/valkey:7.2-alpine
@@ -20,7 +25,7 @@ FROM valkey/valkey:7.2-alpine
 COPY --from=go-binaries /usr/local/bin/system-monitor /usr/local/bin/system-monitor
 RUN chmod +x /usr/local/bin/system-monitor
 
-# Create startup script with signal handling
+# Create startup script with signal handling and AOF persistence enabled
 RUN cat <<'EOF' > /usr/local/bin/start-with-monitor.sh
 #!/bin/sh
 set -e
@@ -37,7 +42,7 @@ shutdown_handler() {
 trap shutdown_handler TERM INT
 
 echo "Starting Valkey..."
-docker-entrypoint.sh valkey-server &
+docker-entrypoint.sh valkey-server --appendonly yes "$@" &
 VALKEY_PID=$!
 
 echo "Waiting for Valkey to be ready..."

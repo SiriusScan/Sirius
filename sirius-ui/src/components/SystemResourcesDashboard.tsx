@@ -1,6 +1,8 @@
 import React, { useState } from "react";
+import { api } from "~/utils/api";
 import { useSystemResources } from "~/hooks/useSystemResources";
 import { formatResourceBytes } from "~/utils/systemResourceObservations";
+import type { ContainerLogEntry } from "~/server/api/routers/system";
 import {
   Card,
   CardContent,
@@ -56,11 +58,14 @@ interface SystemResourceProps {
 export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
   className,
 }) => {
+  const utils = api.useContext();
+  const adminCommandMutation = api.system.adminCommand.useMutation();
   const [refreshInterval, setRefreshInterval] = useState<string>("5");
   const { data, loading, refreshing, freshCount, partial, unavailable, stale, peakCPU, observedMemory, refetch } =
     useSystemResources(refreshInterval === "0" ? false : Number(refreshInterval) * 1000);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [pendingRestartContainer, setPendingRestartContainer] = useState<string | null>(null);
   const [dialogContent, setDialogContent] = useState<{
     title: string;
     message: string;
@@ -69,28 +74,66 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
   const [restartingContainers, setRestartingContainers] = useState<Set<string>>(
     new Set()
   );
-  const [containerLogs, setContainerLogs] = useState<Map<string, any[]>>(
+  const [containerLogs, setContainerLogs] = useState<Map<string, ContainerLogEntry[]>>(
     new Map()
   );
 
-  // Load recent logs for a specific container
+  // Load recent logs for a specific container via authenticated tRPC endpoint
   const loadContainerLogs = async (containerName: string) => {
     try {
-      const response = await fetch(
-        `${
-          process.env.NEXT_PUBLIC_SIRIUS_API_URL || "http://localhost:9001"
-        }/api/v1/system/logs?container=${containerName}&lines=3`
-      );
-      if (response.ok) {
-        const data = await response.json();
-        setContainerLogs((prev) => {
-          const newMap = new Map(prev);
-          newMap.set(containerName, data.logs || []);
-          return newMap;
-        });
-      }
+      const logData = await utils.system.getContainerLogs.fetch({
+        container: containerName,
+        lines: 3,
+      });
+      setContainerLogs((prev) => {
+        const newMap = new Map(prev);
+        newMap.set(containerName, logData.logs || []);
+        return newMap;
+      });
     } catch (error) {
       console.error(`Error loading logs for ${containerName}:`, error);
+      setContainerLogs((prev) => {
+        const newMap = new Map(prev);
+        newMap.set(containerName, []);
+        return newMap;
+      });
+    }
+  };
+
+  const handleConfirmRestart = async () => {
+    if (!pendingRestartContainer) return;
+    const targetContainer = pendingRestartContainer;
+    setPendingRestartContainer(null);
+
+    try {
+      setRestartingContainers((prev) => new Set(prev).add(targetContainer));
+
+      const result = await adminCommandMutation.mutateAsync({
+        action: "restart",
+        container_name: targetContainer,
+      });
+
+      setDialogContent({
+        title: "Restart Command Sent",
+        message: `Restart requested. Request ID: ${result.request_id}.`,
+        type: "success",
+      });
+    } catch (error) {
+      console.error("Error sending restart command:", error);
+      setDialogContent({
+        title: "Restart Failed",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Failed to send restart command. Please try again.",
+        type: "error",
+      });
+    } finally {
+      setRestartingContainers((prev) => {
+        const next = new Set(prev);
+        next.delete(targetContainer);
+        return next;
+      });
     }
   };
 
@@ -401,80 +444,15 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
                             size="sm"
                             variant="outline"
                             disabled={restartingContainers.has(container.name)}
-                            onClick={async (e) => {
+                            onClick={(e) => {
                               e.stopPropagation();
+                              setPendingRestartContainer(container.name);
                               setDialogContent({
                                 title: "Confirm Restart",
                                 message: `Are you sure you want to restart ${container.name}? This action cannot be undone.`,
                                 type: "success",
                               });
                               setDialogOpen(true);
-
-                              // Store the container name for the actual restart action
-                              const targetContainer = container.name;
-
-                              // Handle the restart action
-                              const handleRestart = async () => {
-                                try {
-                                  // Add container to restarting state
-                                  setRestartingContainers((prev) =>
-                                    new Set(prev).add(targetContainer)
-                                  );
-
-                                  const response = await fetch(
-                                    `${
-                                      process.env.NEXT_PUBLIC_SIRIUS_API_URL ||
-                                      "http://localhost:9001"
-                                    }/api/v1/admin/command`,
-                                    {
-                                      method: "POST",
-                                      headers: {
-                                        "Content-Type": "application/json",
-                                      },
-                                      body: JSON.stringify({
-                                        action: "restart",
-                                        container_name: targetContainer,
-                                      }),
-                                    }
-                                  );
-
-                                  if (response.ok) {
-                                    const result = await response.json();
-                                    setDialogContent({
-                                      title: "Restart Command Sent",
-                                      message: `Restart requested. Request ID: ${result.request_id}.`,
-                                      type: "success",
-                                    });
-                                  } else {
-                                    setDialogContent({
-                                      title: "Restart Failed",
-                                      message:
-                                        "Failed to send restart command. Please try again.",
-                                      type: "error",
-                                    });
-                                  }
-                                } catch (error) {
-                                  console.error(
-                                    "Error sending restart command:",
-                                    error
-                                  );
-                                  setDialogContent({
-                                    title: "Restart Error",
-                                    message:
-                                      "Error sending restart command. Please check your connection.",
-                                    type: "error",
-                                  });
-                                } finally {
-                                  setRestartingContainers((prev) => {
-                                    const next = new Set(prev);
-                                    next.delete(targetContainer);
-                                    return next;
-                                  });
-                                }
-                              };
-
-                              // Store the handler for the dialog
-                              (window as any).handleRestart = handleRestart;
                             }}
                           >
                             {restartingContainers.has(container.name) ? (
@@ -546,39 +524,45 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
                                 Recent Logs
                               </h4>
                               {containerLogs.has(container.name) ? (
-                                <div className="space-y-2">
-                                  {containerLogs
-                                    .get(container.name)
-                                    ?.slice(0, 3)
-                                    .map((log: any, idx: number) => (
-                                      <div
-                                        key={idx}
-                                        className="flex items-start space-x-2 text-xs"
-                                      >
-                                        <span
-                                          className={`rounded px-1.5 py-0.5 text-xs font-medium ${
-                                            log.level === "ERROR"
-                                              ? "bg-red-500/20 text-red-300"
-                                              : log.level === "WARN"
-                                              ? "bg-yellow-500/20 text-yellow-300"
-                                              : "bg-green-500/20 text-green-300"
-                                          }`}
+                                (containerLogs.get(container.name)?.length ?? 0) > 0 ? (
+                                  <div className="space-y-2">
+                                    {containerLogs
+                                      .get(container.name)
+                                      ?.slice(0, 3)
+                                      .map((log, idx) => (
+                                        <div
+                                          key={idx}
+                                          className="flex items-start space-x-2 text-xs"
                                         >
-                                          {log.level}
-                                        </span>
-                                        <div className="min-w-0 flex-1">
-                                          <div className="text-muted-foreground">
-                                            {new Date(
-                                              log.timestamp
-                                            ).toLocaleTimeString()}
-                                          </div>
-                                          <div className="truncate">
-                                            {log.message}
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 text-xs font-medium ${
+                                              log.level === "ERROR"
+                                                ? "bg-red-500/20 text-red-300"
+                                                : log.level === "WARN"
+                                                ? "bg-yellow-500/20 text-yellow-300"
+                                                : "bg-green-500/20 text-green-300"
+                                            }`}
+                                          >
+                                            {log.level}
+                                          </span>
+                                          <div className="min-w-0 flex-1">
+                                            <div className="text-muted-foreground">
+                                              {new Date(
+                                                log.timestamp
+                                              ).toLocaleTimeString()}
+                                            </div>
+                                            <div className="truncate">
+                                              {log.message}
+                                            </div>
                                           </div>
                                         </div>
-                                      </div>
-                                    ))}
-                                </div>
+                                      ))}
+                                  </div>
+                                ) : (
+                                  <div className="text-sm text-muted-foreground">
+                                    No recent logs available.
+                                  </div>
+                                )
                               ) : (
                                 <div className="text-sm text-muted-foreground">
                                   Loading recent logs...
@@ -598,7 +582,13 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
       )}
 
       {/* Confirmation Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setPendingRestartContainer(null);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{dialogContent?.title}</DialogTitle>
@@ -607,15 +597,20 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
           <DialogFooter>
             {dialogContent?.title === "Confirm Restart" ? (
               <>
-                <Button variant="outline" onClick={() => setDialogOpen(false)}>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setPendingRestartContainer(null);
+                    setDialogOpen(false);
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button
                   onClick={() => {
-                    if ((window as any).handleRestart) {
-                      (window as any).handleRestart();
-                    }
+                    void handleConfirmRestart();
                   }}
+                  disabled={adminCommandMutation.isLoading}
                 >
                   Restart Container
                 </Button>

@@ -10,19 +10,19 @@ Use this sequence to validate a production rollout from a fresh checkout.
 # 1) Start from a clean runtime state
 docker compose down -v --remove-orphans
 
-# 2) Generate runtime secrets/config
+# 2) Generate runtime secrets, config, and agent gRPC TLS credentials
+# (Automatically restores host ownership on .env and sets hostUID:1001 on ./secrets/*)
 docker compose -f docker-compose.installer.yaml run --rm sirius-installer --non-interactive --no-print-secrets
 
 # 3) Build from local source deterministically
 docker compose -f docker-compose.yaml -f docker-compose.build.yaml up -d --build
 
-# 4) Confirm all services are healthy
+# 4) Confirm all services are healthy (sirius-migrate exits 0 after applying migrations)
 docker compose ps
 
-# 5) Validate API auth behavior
+# 5) Validate API auth behavior (file-backed internal API key)
 curl -i http://localhost:9001/host/            # expect 401 (no key)
-# Internal key: prefer the mounted secret file path inside the container, else env.
-RUNTIME_KEY=$(docker exec sirius-api sh -lc 'if [ -r "${SIRIUS_API_KEY_FILE:-}" ]; then tr -d "\r\n" < "$SIRIUS_API_KEY_FILE"; elif [ -n "${SIRIUS_API_KEY:-}" ]; then printf %s "$SIRIUS_API_KEY"; fi')
+RUNTIME_KEY=$(tr -d '\r\n' < secrets/sirius_api_key.txt)
 curl -i -H "X-API-Key: ${RUNTIME_KEY}" http://localhost:9001/host/   # expect 200
 
 # 6) Ensure startup regressions are absent
@@ -31,19 +31,28 @@ docker compose logs --no-color sirius-ui sirius-engine | rg -i "ENOTFOUND|permis
 
 If step 6 returns any lines, capture full logs and investigate before rollout.
 
-### Migrating existing `.env` deployments to file-based internal key
+### Migrating existing `.env` deployments to file-based internal key and auto-provisioned gRPC TLS
 
-If `docker compose up` errors on the `sirius_api_key` secret file, create it once from your current key (same value as `SIRIUS_API_KEY` in `.env`):
+All application containers (`sirius-ui`, `sirius-api`, `sirius-engine`) run as non-root **UID/GID `1001:1001`** and require the file-backed internal API key mounted at `SIRIUS_API_KEY_FILE` (`/run/secrets/sirius_api_key`, from `./secrets/sirius_api_key.txt`). Plaintext `SIRIUS_API_KEY` env overrides are not supported in the Compose runtime contract.
+
+The recommended upgrade path is to re-run the installer (idempotent; preserves existing secrets while migrating a legacy `SIRIUS_API_KEY` from `.env` into `./secrets/sirius_api_key.txt`, provisioning `./secrets/grpc-server.{crt,key}`, and generating non-guest RabbitMQ credentials):
+
+```bash
+docker compose -f docker-compose.installer.yaml run --rm sirius-installer --non-interactive --no-print-secrets
+```
+
+Because `docker-compose.installer.yaml` runs as root by default (no `SIRIUS_INSTALLER_UID` override needed), the installer automatically restores host workspace ownership on `.env` (`0600`) and assigns `hostUID:1001` ownership on `./secrets/` (`0750`), `./secrets/sirius_api_key.txt` (`0640`), `./secrets/grpc-server.key` (`0640`), and `./secrets/grpc-server.crt` (`0644`).
+
+If you provision `secrets/sirius_api_key.txt` manually instead of using the installer, grant group `1001` read access without making the file world-readable:
 
 ```bash
 mkdir -p secrets
-printf '%s\n' "$SIRIUS_API_KEY" > secrets/sirius_api_key.txt
-chmod 644 secrets/sirius_api_key.txt
+printf '%s\n' "$LEGACY_SIRIUS_API_KEY" > secrets/sirius_api_key.txt
+sudo chown "$(id -u):1001" secrets secrets/sirius_api_key.txt
+chmod 750 secrets && chmod 640 secrets/sirius_api_key.txt
 ```
 
-Use **`644` (owner read/write, world read)** on `secrets/sirius_api_key.txt`, not `600`. Compose bind-mounts that file into the container as `/run/secrets/sirius_api_key`; **sirius-api** runs as a non-root UID (1001) and must be able to open it. `600` keeps “other” from reading, so you get `permission denied` on `/run/secrets/sirius_api_key` even when `SIRIUS_API_KEY` is set in `.env` (older API builds failed before env fallback; current **sirius-api** falls back to `SIRIUS_API_KEY` if the file is unreadable when the env is set). The installer writes this file as `644` by default.
-
-Re-run the installer to add `SIRIUS_API_KEY_FILE=/run/secrets/sirius_api_key` to `.env` if it is missing. Services accept **either** the file or `SIRIUS_API_KEY` during transition.
+If you run `sirius-installer` directly as a non-root host user (or override `SIRIUS_INSTALLER_UID`/`SIRIUS_INSTALLER_GID` to a non-`1001` GID), it writes key files as `0644` so containers can read them and prints a reminder to restrict them to `:1001` / `0640` on multi-user hosts. See [Agent gRPC TLS configuration](./GRPC-TLS.md) to replace the default self-signed `./secrets/grpc-server.{crt,key}` with CA-signed files.
 
 ## Core schema startup and upgrade
 
@@ -127,10 +136,10 @@ If scans complete in backend logs but UI remains non-terminal, run:
 # Bad (causes key drift): SIRIUS_API_KEY=local-dev docker compose up -d sirius-engine
 # Good: keep secrets in .env and recreate dependent services together.
 
-# 1) Verify API key contract is consistent across services
-docker inspect sirius-ui --format '{{range .Config.Env}}{{println .}}{{end}}' | rg '^SIRIUS_API_KEY='
-docker inspect sirius-api --format '{{range .Config.Env}}{{println .}}{{end}}' | rg '^SIRIUS_API_KEY='
-docker inspect sirius-engine --format '{{range .Config.Env}}{{println .}}{{end}}' | rg '^SIRIUS_API_KEY='
+# 1) Verify file-backed API key contract is consistent across services (never print raw keys in tickets)
+docker exec sirius-ui sh -lc 'sha256sum "${SIRIUS_API_KEY_FILE:-/run/secrets/sirius_api_key}"'
+docker exec sirius-api sh -lc 'sha256sum "${SIRIUS_API_KEY_FILE:-/run/secrets/sirius_api_key}"'
+docker exec sirius-engine sh -lc 'sha256sum "${SIRIUS_API_KEY_FILE:-/run/secrets/sirius_api_key}"'
 
 # 2) Check engine scanner warnings and terminal status persistence
 docker compose logs --no-color sirius-engine | rg -i "source-aware|status|completed|failed|warning|401"
@@ -145,7 +154,7 @@ docker compose logs --no-color sirius-postgres sirius-api sirius-engine | rg -i 
 bash scripts/verify-runtime-auth-contract.sh
 
 # 6) Verify templates endpoint is populated and not in missing/empty state
-API_KEY=$(docker inspect sirius-api --format '{{range .Config.Env}}{{println .}}{{end}}' | rg '^SIRIUS_API_KEY=' | sed 's/^SIRIUS_API_KEY=//')
+API_KEY=$(tr -d '\r\n' < secrets/sirius_api_key.txt)
 curl -s -D - -o /tmp/sirius-templates.json -H "X-API-Key: ${API_KEY}" http://localhost:9001/templates | rg '^HTTP/|^X-Sirius-Template-State'
 python3 -c 'import json; print(len(json.load(open("/tmp/sirius-templates.json"))))'
 ```
@@ -162,8 +171,8 @@ Expected result for step 6: HTTP `200` and template count `>= 1`. If `X-Sirius-T
 ## Host Discovery Validation
 
 ```bash
-# Confirm compose renders successfully and includes NET_RAW
-docker compose config | rg "NET_RAW"
+# Confirm compose renders successfully and includes NET_RAW + NET_ADMIN + NMAP_PRIVILEGED
+docker compose config | rg "NET_RAW|NET_ADMIN|NMAP_PRIVILEGED"
 
 # Confirm scanner system template is canonicalized on startup
 docker compose exec sirius-valkey valkey-cli GET template:quick | rg '"scan_types"'
@@ -260,7 +269,7 @@ docker exec sirius-postgres psql -U postgres -d sirius -c "SELECT version();"
 **RabbitMQ connectivity or schema errors:**
 
 ```bash
-docker exec sirius-rabbitmq rabbitmqctl status
+docker exec sirius-rabbitmq rabbitmq-diagnostics -q ping
 docker exec sirius-rabbitmq rabbitmqctl list_queues
 # For schema integrity failures, remove old volumes:
 docker compose down -v && docker compose up -d

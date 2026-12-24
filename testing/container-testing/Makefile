@@ -89,6 +89,9 @@ test-runtime-contract:
 	NEXTAUTH_SECRET=$${NEXTAUTH_SECRET:-test-nextauth-secret} \
 	INITIAL_ADMIN_PASSWORD=$${INITIAL_ADMIN_PASSWORD:-test-admin-password} \
 	DATABASE_URL=$${DATABASE_URL:-postgresql://postgres:test-postgres-password@sirius-postgres:5432/sirius} \
+	RABBITMQ_DEFAULT_USER=$${RABBITMQ_DEFAULT_USER:-sirius} \
+	RABBITMQ_DEFAULT_PASS=$${RABBITMQ_DEFAULT_PASS:-test-rabbitmq-password} \
+	RABBITMQ_URL=$${RABBITMQ_URL:-amqp://sirius:test-rabbitmq-password@sirius-rabbitmq:5672/} \
 	mkdir -p secrets && \
 	printf '%s\n' "$${SIRIUS_INTERNAL_API_KEY_TEST_VALUE:-test-api-key}" > secrets/sirius_api_key.txt && \
 	docker compose up -d && \

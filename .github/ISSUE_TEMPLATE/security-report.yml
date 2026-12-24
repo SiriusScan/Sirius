@@ -1,65 +1,37 @@
-name: Security Report (Non-sensitive)
-description: Report security hardening gaps suitable for public tracking.
+name: Security Hardening Proposal
+description: Suggest a general improvement suitable for public discussion.
 title: "[security]: "
 labels:
   - status:needs-triage
   - type:security
-  - sev:high
 body:
   - type: markdown
     attributes:
       value: |
-        Use this form for non-sensitive security issues appropriate for public discussion.
-        For sensitive vulnerabilities, use GitHub Security Advisories instead.
+        **This issue is public.** Use it only for general hardening proposals.
+        If you suspect a vulnerability, stop here and [report it privately](https://github.com/SiriusScan/Sirius/security/policy).
+        Do not include secrets, personal information, or private system details.
 
   - type: checkboxes
     id: sensitivity
     attributes:
-      label: Sensitivity Check
+      label: Public disclosure check
       options:
-        - label: This report does not include exploit details or sensitive data.
-          required: true
-        - label: I understand sensitive issues must be reported privately.
+        - label: This proposal contains no sensitive data and describes no suspected vulnerability.
           required: true
 
-  - type: dropdown
-    id: surface
+  - type: textarea
+    id: proposal
     attributes:
-      label: Security Surface
-      options:
-        - Auth / API key validation
-        - Session / NextAuth
-        - CORS / headers
-        - RabbitMQ / queue integrity
-        - Deployment / secrets handling
-        - Other
-    validations:
-      required: true
-
-  - type: dropdown
-    id: impact
-    attributes:
-      label: Estimated Impact
-      options:
-        - critical
-        - high
-        - medium
-        - low
+      label: Proposed improvement
+      description: What change would you like to see?
     validations:
       required: true
 
   - type: textarea
-    id: description
+    id: benefit
     attributes:
-      label: Issue Description
-      placeholder: "Describe the security concern and affected components."
-    validations:
-      required: true
-
-  - type: textarea
-    id: reproduction
-    attributes:
-      label: Reproduction / Validation
-      placeholder: "Steps, logs, and relevant hardening/security-suite evidence."
+      label: Expected benefit
+      description: Who would benefit from the change and how?
     validations:
       required: true

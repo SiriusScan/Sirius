@@ -57,8 +57,9 @@ type LogStatsResponse struct {
 }
 
 const (
-	MAX_LOGS   = 1000 // Maximum number of logs to keep (focused on meaningful events)
-	LOG_PREFIX = "logs"
+	MAX_LOGS        = 1000  // Maximum number of logs to keep (focused on meaningful events)
+	LOG_PREFIX      = "logs"
+	LOG_TTL_SECONDS = 86400 // 24 hours; prevents unbounded Valkey growth
 )
 
 // LogSubmissionHandler handles log submission requests
@@ -211,7 +212,7 @@ func generateLogID() string {
 	return fmt.Sprintf("log_%s_%06d", timestamp, nanos%1000000)
 }
 
-// storeLogEntry stores a log entry in Valkey
+// storeLogEntry stores a log entry in Valkey with a 24h TTL
 func storeLogEntry(logEntry LogEntry) error {
 	kvStore, err := store.NewValkeyStore()
 	if err != nil {
@@ -222,6 +223,10 @@ func storeLogEntry(logEntry LogEntry) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	return storeLogEntryWithStore(ctx, kvStore, logEntry)
+}
+
+func storeLogEntryWithStore(ctx context.Context, kvStore store.KVStore, logEntry LogEntry) error {
 	// Serialize log entry
 	data, err := json.Marshal(logEntry)
 	if err != nil {
@@ -231,8 +236,8 @@ func storeLogEntry(logEntry LogEntry) error {
 	// Create key with timestamp for sorting
 	key := fmt.Sprintf("%s:%s:%d:%s", LOG_PREFIX, logEntry.Service, logEntry.Timestamp.Unix(), logEntry.ID)
 
-	// Store the log entry
-	if err := kvStore.SetValue(ctx, key, string(data)); err != nil {
+	// Store the log entry with a bounded TTL so Valkey never grows unbounded
+	if err := kvStore.SetValueWithTTL(ctx, key, string(data), LOG_TTL_SECONDS); err != nil {
 		return fmt.Errorf("failed to store log entry: %w", err)
 	}
 

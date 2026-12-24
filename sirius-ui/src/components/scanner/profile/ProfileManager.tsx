@@ -39,7 +39,8 @@ const ProfileManager: React.FC = () => {
       scripts &&
       scripts.length === 0 &&
       !initializeScripts.isLoading &&
-      !initializeScripts.isSuccess
+      !initializeScripts.isSuccess &&
+      !initializeScripts.isError
     ) {
       console.log("Auto-initializing NSE scripts...");
       initializeScripts.mutate();

@@ -34,7 +34,7 @@ services:
       dockerfile: Dockerfile
       target: runner
       args:
-        GO_API_COMMIT_SHA: 18f26a4cacb098975791be91d13f2a88eca546b1
+        GO_API_COMMIT_SHA: 7ceec67b623b064b1bb7bf7ad61a5bca88ff6d60
     image: sirius-sirius-api:source
     pull_policy: never
 

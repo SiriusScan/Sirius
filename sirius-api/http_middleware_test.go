@@ -3,12 +3,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -122,17 +125,57 @@ func TestProductionMiddlewareAuthAndRequestID(t *testing.T) {
 		}
 	})
 
-	t.Run("public health remains unauthenticated", func(t *testing.T) {
-		req := httptest.NewRequest(fiber.MethodGet, "/health", nil)
-		resp, err := app.Test(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != fiber.StatusOK {
-			t.Fatalf("status=%d", resp.StatusCode)
+	t.Run("public health remains unauthenticated for GET and HEAD", func(t *testing.T) {
+		for _, method := range []string{fiber.MethodGet, fiber.MethodHead} {
+			req := httptest.NewRequest(method, "/health", nil)
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != fiber.StatusOK {
+				t.Fatalf("method=%s status=%d", method, resp.StatusCode)
+			}
 		}
 	})
+}
+
+func TestProductionMiddlewareRecoversPanicsWithStackTrace(t *testing.T) {
+	_ = configureNoNetworkLoggingSink(t)
+	var logBuf bytes.Buffer
+	origLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	t.Cleanup(func() { slog.SetDefault(origLogger) })
+
+	const rootKey = "test-root-key"
+	app := fiber.New()
+	applyProductionHTTPMiddleware(app, nil, rootKey)
+	app.Get("/api/v1/panic-probe", func(c *fiber.Ctx) error {
+		panic("synthetic handler failure")
+	})
+
+	req := httptest.NewRequest(fiber.MethodGet, "/api/v1/panic-probe", nil)
+	req.Header.Set("X-API-Key", rootKey)
+	req.Header.Set(fiber.HeaderXRequestID, "panic-req-123")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != fiber.StatusInternalServerError {
+		t.Fatalf("status=%d, want 500", resp.StatusCode)
+	}
+	if got := resp.Header.Get(fiber.HeaderXRequestID); got != "panic-req-123" {
+		t.Fatalf("X-Request-ID=%q, want panic-req-123", got)
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, "panic recovered in HTTP handler") ||
+		!strings.Contains(logged, "synthetic handler failure") ||
+		!strings.Contains(logged, "panic-req-123") ||
+		!strings.Contains(logged, "goroutine ") {
+		t.Fatalf("expected stack trace log output, got: %s", logged)
+	}
 }
 
 func TestProductionMiddlewareLoggingUsesInProcessSink(t *testing.T) {

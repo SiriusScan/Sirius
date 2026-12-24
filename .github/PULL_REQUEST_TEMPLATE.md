@@ -27,7 +27,7 @@ Closes #
 ## Validation
 
 - [ ] I ran required local validation for this change
-- [ ] I attached logs, screenshots, or output where relevant
+- [ ] I removed secrets, private addresses, and personal information from any evidence I attached
 - [ ] I tested failure paths or edge cases where applicable
 - [ ] CI checks are expected to pass for this PR
 

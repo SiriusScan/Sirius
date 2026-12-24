@@ -4,7 +4,7 @@ import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { z } from "zod";
 import amqp, { type Connection, type Channel } from "amqplib";
 
-const RABBITMQ_URL =
+export const RABBITMQ_URL =
   process.env.RABBITMQ_URL || "amqp://guest:guest@sirius-rabbitmq:5672/";
 
 const ALLOWED_QUEUES = [

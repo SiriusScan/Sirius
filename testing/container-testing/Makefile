@@ -96,6 +96,7 @@ test-runtime-contract:
 	printf '%s\n' "$${SIRIUS_INTERNAL_API_KEY_TEST_VALUE:-test-api-key}" > secrets/sirius_api_key.txt && \
 	docker compose up -d && \
 	bash scripts/verify-runtime-auth-contract.sh && \
+	bash scripts/verify-infrastructure-access.sh && \
 	docker compose down
 
 test-public-ghcr:

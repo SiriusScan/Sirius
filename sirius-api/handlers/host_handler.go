@@ -182,6 +182,17 @@ func isValidSingleHostIP(ip string) bool {
 	return net.ParseIP(candidate) != nil
 }
 
+// hostIPParam returns the host address from the path. Clients may percent-encode
+// the colons of an IPv6 address, and Fiber leaves path parameters escaped.
+func hostIPParam(c *fiber.Ctx) string {
+	raw := c.Params("id")
+	if ip, err := url.PathUnescape(raw); err == nil {
+		return strings.TrimSpace(ip)
+	}
+	return raw
+}
+
+// hostLookupError answers 404 when no host matches and 500 for any other failure.
 func hostLookupError(c *fiber.Ctx, err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "host not found"})
@@ -192,7 +203,7 @@ func hostLookupError(c *fiber.Ctx, err error) error {
 
 // GetHost handles the GET /host/{id} route with optional enhanced data
 func GetHost(c *fiber.Ctx) error {
-	hostID := c.Params("id")
+	hostID := hostIPParam(c)
 
 	// Check for enhanced data query parameters
 	includeParam := c.Query("include", "")
@@ -861,13 +872,11 @@ func AddHostWithSource(c *fiber.Ctx) error {
 
 // GetHostWithSources handles the GET /host/{id}/sources route
 func GetHostWithSources(c *fiber.Ctx) error {
-	hostIP := c.Params("id")
+	hostIP := hostIPParam(c)
 
 	hostWithSources, err := host.GetHostWithSources(hostIP)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Host not found or error retrieving sources: " + err.Error(),
-		})
+		return hostLookupError(c, err)
 	}
 
 	return c.JSON(hostWithSources)
@@ -948,15 +957,13 @@ func GetHostHistory(c *fiber.Ctx) error {
 		return communityAcceptedReportHistory(c)
 	}
 
-	hostIP := c.Params("id")
+	hostIP := hostIPParam(c)
 
 	// This would get a comprehensive history of all scan activities for the host
 	// For now, we'll return the sources information as a basic history
 	hostWithSources, err := host.GetHostWithSources(hostIP)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Host not found or error retrieving history: " + err.Error(),
-		})
+		return hostLookupError(c, err)
 	}
 
 	// Transform the data into a timeline format
@@ -1041,13 +1048,11 @@ func assignLegacySource() models.ScanSource {
 
 // GetHostPackages handles the GET /host/{id}/packages route
 func GetHostPackages(c *fiber.Ctx) error {
-	hostID := c.Params("id")
+	hostID := hostIPParam(c)
 
 	inventory, err := host.GetHostSoftwareInventory(hostID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Error retrieving software inventory: " + err.Error(),
-		})
+		return hostLookupError(c, err)
 	}
 
 	// Support filtering by package name, architecture, publisher
@@ -1105,13 +1110,11 @@ func GetHostPackages(c *fiber.Ctx) error {
 
 // GetHostFingerprint handles the GET /host/{id}/fingerprint route
 func GetHostFingerprint(c *fiber.Ctx) error {
-	hostID := c.Params("id")
+	hostID := hostIPParam(c)
 
 	fingerprint, err := host.GetHostSystemFingerprint(hostID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Error retrieving system fingerprint: " + err.Error(),
-		})
+		return hostLookupError(c, err)
 	}
 
 	response := fiber.Map{
@@ -1132,13 +1135,11 @@ func GetHostFingerprint(c *fiber.Ctx) error {
 
 // GetHostSoftwareStats handles the GET /host/{id}/software-stats route
 func GetHostSoftwareStats(c *fiber.Ctx) error {
-	hostID := c.Params("id")
+	hostID := hostIPParam(c)
 
 	stats, err := host.GetHostSoftwareStatistics(hostID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Error retrieving software statistics: " + err.Error(),
-		})
+		return hostLookupError(c, err)
 	}
 
 	response := fiber.Map{

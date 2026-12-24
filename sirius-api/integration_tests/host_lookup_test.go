@@ -15,7 +15,10 @@ func TestMissingHost(t *testing.T) {
 	}
 	app := fiber.New()
 	(&routes.HostRouteSetter{}).SetupRoutes(app)
-	for _, suffix := range []string{"", "?enhanced=true", "?include=agent_metadata"} {
+	for _, suffix := range []string{
+		"", "?enhanced=true", "?include=agent_metadata",
+		"/sources", "/history", "/packages", "/fingerprint", "/software-stats",
+	} {
 		req := httptest.NewRequest(http.MethodGet, "/host/192.0.2.254"+suffix, nil)
 		res, err := app.Test(req)
 		if err != nil {

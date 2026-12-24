@@ -142,7 +142,9 @@ OpenAPI document until a later migration.
 
 `GET /host/{id}` looks up a host by its IPv4 or IPv6 address. A scan's
 `hid` cannot be used here. Both basic and enhanced requests return HTTP 404
-when no host matches. Database failures return HTTP 500.
+when no host matches. Database failures return HTTP 500. The `sources`,
+`history`, `packages`, `fingerprint` and `software-stats` routes below it
+answer the same way.
 
 ### Legacy Host History
 

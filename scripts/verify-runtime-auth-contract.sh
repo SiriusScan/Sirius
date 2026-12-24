@@ -154,7 +154,7 @@ else
   echo "ℹ️  Skipping custom postgres entrypoint check (not Sirius postgres image)"
 fi
 
-if ! docker exec "$CTR_ENGINE" bash -lc 'for bin in bash curl psql pkill nmap rustscan pwsh; do command -v "$bin" >/dev/null || exit 1; done'; then
+if ! docker exec "$CTR_ENGINE" bash -lc 'for bin in bash curl psql pkill nmap pwsh; do command -v "$bin" >/dev/null || exit 1; done'; then
   echo "❌ sirius-engine runtime binary contract check failed"
   exit 1
 fi

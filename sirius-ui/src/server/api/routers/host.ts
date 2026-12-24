@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
@@ -102,17 +103,10 @@ export interface EnvironmentTableData {
   ports?: Port[];
 }
 
-function isValidIPv4HostIp(ip: string | undefined): boolean {
-  if (!ip) return false;
-  const trimmed = ip.trim();
-  if (!trimmed || trimmed.includes("/") || trimmed.includes("-")) return false;
-  const octets = trimmed.split(".");
-  if (octets.length !== 4) return false;
-  return octets.every((octet) => {
-    if (!/^\d+$/.test(octet)) return false;
-    const value = Number(octet);
-    return value >= 0 && value <= 255;
-  });
+// Host rows must be concrete addresses. Older versions could store CIDR blocks
+// or ranges as hosts; those are not listed.
+function isHostAddress(ip: string | undefined): boolean {
+  return isIP(ip?.trim() ?? "") !== 0;
 }
 
 export type HostStatistics = {
@@ -469,7 +463,7 @@ export const hostRouter = createTRPCRouter({
       const response = await httpClient.get<SiriusHost[]>("host/");
       const hostListRaw = response.data;
       if (!hostListRaw || !Array.isArray(hostListRaw)) return [];
-      const hostList = hostListRaw.filter((h) => isValidIPv4HostIp(h.ip));
+      const hostList = hostListRaw.filter((h) => isHostAddress(h.ip));
       if (!hostList || !Array.isArray(hostList)) return [];
       return hostList.map((h) => ({
         ip: h.ip,
@@ -555,7 +549,7 @@ export const hostRouter = createTRPCRouter({
       const response = await httpClient.get<SiriusHost[]>("host/");
       const hostListRaw = response.data;
       const hostList = Array.isArray(hostListRaw)
-        ? hostListRaw.filter((h) => isValidIPv4HostIp(h.ip))
+        ? hostListRaw.filter((h) => isHostAddress(h.ip))
         : [];
 
       // Ensure hostList is an array, default to empty array if null/undefined
@@ -639,7 +633,7 @@ export const hostRouter = createTRPCRouter({
           };
 
           return {
-            hid: host.hid || `host-${host.ip.replace(/\./g, "-")}`, // Ensure we always have an ID
+            hid: host.hid || `host-${host.ip.replace(/[.:]/g, "-")}`, // Ensure we always have an ID
             hostname: host.hostname || "Unknown",
             ip: host.ip || "0.0.0.0",
             os: host.os || "Unknown",
@@ -669,7 +663,7 @@ export const hostRouter = createTRPCRouter({
       const response = await httpClient.get<SiriusHost[]>("host/");
       const hostListRaw = response.data;
       const hostList = Array.isArray(hostListRaw)
-        ? hostListRaw.filter((h) => isValidIPv4HostIp(h.ip))
+        ? hostListRaw.filter((h) => isHostAddress(h.ip))
         : [];
 
       // Ensure hostList is an array, default to empty array if null/undefined
@@ -691,7 +685,7 @@ export const hostRouter = createTRPCRouter({
         .filter((host) => !!host) // Filter out null hosts
         .map((host) => {
           return {
-            hid: host.hid || `host-${host.ip.replace(/\./g, "-")}`, // Ensure we always have an ID
+            hid: host.hid || `host-${host.ip.replace(/[.:]/g, "-")}`, // Ensure we always have an ID
             hostname: host.hostname || "Unknown",
             ip: host.ip || "0.0.0.0",
             os: host.os ?? "unknown",

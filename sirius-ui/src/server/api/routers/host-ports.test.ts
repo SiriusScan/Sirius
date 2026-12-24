@@ -47,6 +47,11 @@ test("host router includes ports and service metadata in getEnvironmentSummary a
     service_extrainfo: "Ubuntu",
   };
 
+  const dnsPorts = [
+    { number: 53, protocol: "tcp", state: "open" },
+    { number: 53, protocol: "udp", state: "open" },
+  ];
+
   assert.deepEqual(mapHostPorts([samplePort]), [samplePort]);
   assert.deepEqual(mapHostPorts(undefined), []);
 
@@ -79,6 +84,21 @@ test("host router includes ports and service metadata in getEnvironmentSummary a
             ports: undefined,
             services: [],
           },
+          {
+            hid: "host-3",
+            ip: "2001:db8::10",
+            hostname: "dns-01",
+            os: "Linux",
+            osversion: "22.04",
+            asset_type: "server",
+            tags: [],
+            vulnerabilities: [],
+            ports: dnsPorts,
+            services: [],
+          },
+          // Not concrete addresses, so not listed as hosts.
+          { hid: "network", ip: "10.0.0.0/24", vulnerabilities: [], ports: [] },
+          { hid: "network-6", ip: "2001:db8::/64", vulnerabilities: [], ports: [] },
         ],
       };
     }
@@ -102,12 +122,25 @@ test("host router includes ports and service metadata in getEnvironmentSummary a
   const caller = router.createCaller({ session, principal, prisma });
 
   const summary = await caller.host.getEnvironmentSummary();
-  assert.equal(summary.length, 2);
+  assert.equal(summary.length, 3);
   assert.deepEqual(summary[0]?.ports, [samplePort]);
   assert.deepEqual(summary[1]?.ports, []);
+  assert.equal(summary[2]?.ip, "2001:db8::10");
+  assert.deepEqual(summary[2]?.ports, dnsPorts);
 
   const allHosts = await caller.host.getAllHosts();
-  assert.equal(allHosts.length, 2);
+  assert.equal(allHosts.length, 3);
   assert.deepEqual(allHosts[0]?.ports, [samplePort]);
   assert.deepEqual(allHosts[1]?.ports, []);
+  assert.equal(allHosts[2]?.ip, "2001:db8::10");
+  assert.deepEqual(allHosts[2]?.ports, dnsPorts);
+
+  const hostList = await caller.host.getHostList();
+  assert.deepEqual(hostList.map(({ ip }) => ip), ["10.0.0.10", "10.0.0.11", "2001:db8::10"]);
+
+  // A failed request is an error, not an environment with zero hosts.
+  apiClient.get = (async () => {
+    throw new Error("offline");
+  }) as typeof apiClient.get;
+  await assert.rejects(caller.host.getAllHosts(), /Unable to load hosts/);
 });

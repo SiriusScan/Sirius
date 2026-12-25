@@ -5,7 +5,7 @@ The `sirius-engine` agent listener (`GRPC_AGENT_PORT`, default `50051`) runs wit
 - `/run/secrets/grpc_server_cert` (`GRPC_TLS_CERT_FILE`)
 - `/run/secrets/grpc_server_key` (`GRPC_TLS_KEY_FILE`)
 
-`sirius-engine` runs as non-root **UID/GID `1001:1001`** (matching `sirius-api` and `sirius-ui`). Docker Compose file-backed secrets retain host ownership and permission bits, so the private key must be readable by UID/GID `1001` without being world-readable on production hosts.
+`sirius-engine` runs as non-root **UID/GID `999:1001`** (the group is the same as in `sirius-api` and `sirius-ui`). Docker Compose file-backed secrets retain host ownership and permission bits, so the private key must be readable by group `1001` without being world-readable on production hosts.
 
 ## Out-of-the-box self-signed default
 

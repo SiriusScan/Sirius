@@ -12,9 +12,10 @@ Run the installer once after you update the files. If you run `docker compose up
 | Ports 5432, 6379, 5672, 15672 | Reachable from the network | Reachable from the Sirius host only (`127.0.0.1`) |
 | Port 5174 | Published by `sirius-engine` | No longer published. Nothing used it. |
 | Agent TLS files | You had to supply them, by default in `$HOME/.local/state/sirius/` | The installer creates a self-signed pair in `./secrets/`. Your own files keep working. |
-| Engine user | UID 999 | UID and GID 1001. Your TLS key must be readable by one of them. |
 | UI login database | Inside the `sirius-ui` container, lost whenever the container was replaced | In the `ui_auth_data` volume |
 | CORS default | `*` when `CORS_ALLOWED_ORIGINS` was not set | `http://localhost:3000`. The installer adds the address in `NEXTAUTH_URL`. |
+
+If you come from v1.2.10, expect fewer findings from the built-in network scans. Since v1.3.0 they no longer run the `vulners` script, which sent detected software versions to an outside service and listed every CVE known for that version. The built-in profiles now run the Sirius default checks, which test the target itself. Findings that you already have stay in place.
 
 ## Upgrade
 
@@ -50,11 +51,9 @@ cat >> .env <<EOT
 GRPC_TLS_CERT_HOST_PATH=$HOME/.local/state/sirius/grpc-server.crt
 GRPC_TLS_KEY_HOST_PATH=$HOME/.local/state/sirius/grpc-server.key
 EOT
-sudo chgrp 1001 "$HOME/.local/state/sirius/grpc-server.key"
-sudo chmod 640 "$HOME/.local/state/sirius/grpc-server.key"
 ```
 
-If `.env` already names both files, only change the group and mode of the key.
+If `.env` already names both files, you have nothing to do. A key that v1.3.0 or v1.2.10 could read stays readable.
 
 ### 4. Run the installer
 
@@ -112,7 +111,7 @@ docker compose ps --format 'table {{.Name}}\t{{.Ports}}'
 
 If `sirius-rabbitmq` stays unhealthy, run `docker compose logs sirius-rabbitmq`. The lines that start with `[sirius-rabbitmq]` say what is wrong. Correct `.env`, or run the installer again, and then run `docker compose up -d`.
 
-If `sirius-engine` restarts and reports that an agent TLS file is not readable, repeat the `chgrp` and `chmod` commands of step 3 for the file it names.
+If `sirius-engine` restarts and reports that an agent TLS file is not readable, run `sudo chgrp 1001` and `sudo chmod 640` on the file it names.
 
 ## Expose infrastructure ports on purpose
 
@@ -156,8 +155,6 @@ docker compose exec -e FORCE_RESET_ADMIN_PASSWORD=1 sirius-ui npx prisma db seed
 
 If `IMAGE_TAG` is not set, `docker compose pull` can bring v1.3.1 images to an installation that still has the files of v1.2.10 or v1.3.0. The new images start with those files. In that case nothing in the table above changes for RabbitMQ and the ports: `guest` keeps working and all ports stay open to the network. Follow the upgrade steps to get the new defaults.
 
-One thing can stop the engine: it now runs as UID and GID 1001, so your agent TLS key must be readable by one of them. See step 3.
-
 The older files also keep the login database inside the `sirius-ui` container. As with every earlier update, replacing that container resets a changed user name or password. To keep it, follow the upgrade steps instead, including step 6.
 
 ## Go back to v1.3.0
@@ -173,6 +170,7 @@ docker compose down
 git checkout v1.3.0
 
 # v1.3.0 containers use other user IDs. ./secrets itself stays closed to other users.
+# Leave out grpc-server.key if you use your own TLS files.
 chmod 644 secrets/sirius_api_key.txt secrets/grpc-server.key
 ```
 
@@ -183,6 +181,6 @@ docker compose pull
 docker compose up -d
 ```
 
-Keep the `.env` that the v1.3.1 installer wrote. RabbitMQ no longer has a `guest` user, and v1.3.0 reads the new login from `RABBITMQ_URL`. If you use your own TLS key, make it readable by UID 999 again.
+Keep the `.env` that the v1.3.1 installer wrote. RabbitMQ no longer has a `guest` user, and v1.3.0 reads the new login from `RABBITMQ_URL`. If you changed your own TLS key, make sure that UID 999 can read it.
 
 After going back, the four infrastructure ports are open to the network again, and you sign in as `admin` with the `INITIAL_ADMIN_PASSWORD` from `.env`.

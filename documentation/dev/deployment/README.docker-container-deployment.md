@@ -286,7 +286,7 @@ printf '%s' "your-admin-password" > secrets/initial_admin_password.txt
 docker compose -f docker-compose.yaml -f docker-compose.secrets.yaml up -d
 ```
 
-`sirius-ui`, `sirius-api`, and `sirius-engine` all run as non-root **UID/GID `1001:1001`**. Grant group `1001` read access (`chown :1001` + `chmod 640`) on `secrets/sirius_api_key.txt` and `secrets/grpc-server.key` so containers can read `/run/secrets/*` without making private secrets world-readable. Running `docker compose -f docker-compose.installer.yaml run --rm sirius-installer` configures these permissions automatically.
+`sirius-ui` and `sirius-api` run as non-root **UID/GID `1001:1001`**, `sirius-engine` as `999:1001`. Grant group `1001` read access (`chown :1001` + `chmod 640`) on `secrets/sirius_api_key.txt` and `secrets/grpc-server.key` so containers can read `/run/secrets/*` without making private secrets world-readable. Running `docker compose -f docker-compose.installer.yaml run --rm sirius-installer` configures these permissions automatically.
 
 ### Docker Swarm
 

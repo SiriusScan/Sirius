@@ -170,7 +170,7 @@ func run(opts cliOptions) error {
 		switch {
 		case tlsRes.NotVisible:
 			fmt.Printf("Keeping your agent gRPC TLS files (%s, %s).\n", tlsRes.CertPath, tlsRes.KeyPath)
-			fmt.Println("  The installer cannot see them from its container. Check that both exist and that UID or GID 1001 can read the key.")
+			fmt.Println("  The installer cannot see them from its container. Check that both exist and that the engine (UID 999, GID 1001) can read the key.")
 		case tlsRes.External:
 			fmt.Printf("Using configured external agent gRPC TLS files (%s, %s).\n", tlsRes.CertPath, tlsRes.KeyPath)
 		case tlsRes.Generated:
@@ -178,7 +178,7 @@ func run(opts cliOptions) error {
 			if isUpgradeWithoutTLSPaths(outputFile.Values) {
 				fmt.Println("  Up to v1.3.0 the default location was $HOME/.local/state/sirius/. If your agents trust the files there,")
 				fmt.Println("  keep them: set GRPC_TLS_CERT_HOST_PATH and GRPC_TLS_KEY_HOST_PATH in .env to their full paths and")
-				fmt.Println("  make the key readable by GID 1001 (see documentation/UPGRADE-v1.3.1.md).")
+				fmt.Println("  run the installer again (see documentation/UPGRADE-v1.3.1.md).")
 			}
 		default:
 			fmt.Println("Preserved existing agent gRPC TLS certificate and key under ./secrets/grpc-server.{crt,key}.")
@@ -377,7 +377,7 @@ func ensureContainerReadable(path string) error {
 	if changed {
 		fmt.Fprintf(os.Stderr, "Warning: %s has mode 0644, because the Sirius containers could not read it otherwise. Keep other users out of its directory.\n", path)
 	} else {
-		fmt.Fprintf(os.Stderr, "Warning: make %s readable by UID or GID %d before you start Sirius.\n", path, containerRuntimeGID)
+		fmt.Fprintf(os.Stderr, "Warning: make %s readable by GID %d before you start Sirius.\n", path, containerRuntimeGID)
 	}
 	return nil
 }

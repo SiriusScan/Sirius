@@ -121,8 +121,7 @@ if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then
     export POSTGRES_PASSWORD
 fi
 
-# The agent listener needs both TLS files. Up to v1.3.0 this container ran as UID
-# 999, so a key that only that user could read has to be opened to UID or GID 1001.
+# The agent listener needs both TLS files.
 if [ "${GRPC_TRANSPORT:-}" = "tls" ]; then
     for tls_file in "${GRPC_TLS_CERT_FILE:-}" "${GRPC_TLS_KEY_FILE:-}"; do
         if [ -n "$tls_file" ] && [ ! -r "$tls_file" ]; then

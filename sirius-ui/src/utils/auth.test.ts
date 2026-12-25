@@ -22,6 +22,23 @@ void test("sanitizeReturnUrl allows only safe same-origin relative paths", () =>
     "/dashboard",
   );
   assert.equal(sanitizeReturnUrl("/\\evil.example"), "/dashboard");
+  for (const value of [
+    "/\t/evil.example/x",
+    "%2F%09%2Fevil.example",
+    "\t/scanner",
+    "/scanner\n",
+    "/scanner\u007f",
+    "/scanner\\hosts",
+    "/.//evil.example",
+    "/scanner/..//evil.example",
+    "/.",
+  ]) {
+    assert.equal(sanitizeReturnUrl(value), "/dashboard", JSON.stringify(value));
+  }
+  assert.equal(
+    sanitizeReturnUrl("/host/10.0.0.1?tab=ports#top"),
+    "/host/10.0.0.1?tab=ports#top",
+  );
   assert.equal(sanitizeReturnUrl("javascript:alert(1)"), "/dashboard");
   assert.equal(sanitizeReturnUrl("/"), "/dashboard");
   assert.equal(sanitizeReturnUrl("%E0%A4%A"), "/dashboard");

@@ -40,16 +40,7 @@ import {
   BarChart3,
   ChevronDown,
   ChevronRight,
-  RotateCcw,
 } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/lib/ui/dialog";
 
 interface SystemResourceProps {
   className?: string;
@@ -59,21 +50,10 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
   className,
 }) => {
   const utils = api.useContext();
-  const adminCommandMutation = api.system.adminCommand.useMutation();
   const [refreshInterval, setRefreshInterval] = useState<string>("5");
   const { data, loading, refreshing, freshCount, partial, unavailable, stale, peakCPU, observedMemory, refetch } =
     useSystemResources(refreshInterval === "0" ? false : Number(refreshInterval) * 1000);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [pendingRestartContainer, setPendingRestartContainer] = useState<string | null>(null);
-  const [dialogContent, setDialogContent] = useState<{
-    title: string;
-    message: string;
-    type: "success" | "error";
-  } | null>(null);
-  const [restartingContainers, setRestartingContainers] = useState<Set<string>>(
-    new Set()
-  );
   const [containerLogs, setContainerLogs] = useState<Map<string, ContainerLogEntry[]>>(
     new Map()
   );
@@ -96,43 +76,6 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
         const newMap = new Map(prev);
         newMap.set(containerName, []);
         return newMap;
-      });
-    }
-  };
-
-  const handleConfirmRestart = async () => {
-    if (!pendingRestartContainer) return;
-    const targetContainer = pendingRestartContainer;
-    setPendingRestartContainer(null);
-
-    try {
-      setRestartingContainers((prev) => new Set(prev).add(targetContainer));
-
-      const result = await adminCommandMutation.mutateAsync({
-        action: "restart",
-        container_name: targetContainer,
-      });
-
-      setDialogContent({
-        title: "Restart Command Sent",
-        message: `Restart requested. Request ID: ${result.request_id}.`,
-        type: "success",
-      });
-    } catch (error) {
-      console.error("Error sending restart command:", error);
-      setDialogContent({
-        title: "Restart Failed",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Failed to send restart command. Please try again.",
-        type: "error",
-      });
-    } finally {
-      setRestartingContainers((prev) => {
-        const next = new Set(prev);
-        next.delete(targetContainer);
-        return next;
       });
     }
   };
@@ -210,7 +153,8 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
             System Resources
           </h2>
           <p className="text-muted-foreground">
-            Collector resource observations
+            Collector resource observations. To restart a container, use Docker
+            on the host.
           </p>
         </div>
         <div className="flex items-center space-x-4">
@@ -346,18 +290,13 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
                   <TableHead>Network I/O</TableHead>
                   <TableHead>Disk Usage</TableHead>
                   <TableHead>Collector uptime</TableHead>
-                  <TableHead>Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.containers.map((container, index) => (
                   <React.Fragment key={index}>
                     <TableRow
-                      className={`cursor-pointer hover:bg-muted/50 ${
-                        restartingContainers.has(container.name)
-                          ? "bg-muted/20 opacity-50"
-                          : ""
-                      }`}
+                      className="cursor-pointer hover:bg-muted/50"
                       onClick={() => toggleRowExpansion(index)}
                     >
                       <TableCell className="font-mono text-sm">
@@ -438,37 +377,12 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell>
-                        <div className="flex items-center space-x-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={restartingContainers.has(container.name)}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPendingRestartContainer(container.name);
-                              setDialogContent({
-                                title: "Confirm Restart",
-                                message: `Are you sure you want to restart ${container.name}? This action cannot be undone.`,
-                                type: "success",
-                              });
-                              setDialogOpen(true);
-                            }}
-                          >
-                            {restartingContainers.has(container.name) ? (
-                              <RefreshCw className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <RotateCcw className="h-3 w-3" />
-                            )}
-                          </Button>
-                        </div>
-                      </TableCell>
                     </TableRow>
 
                     {/* Expanded Row Content */}
                     {expandedRows.has(index) && (
                       <TableRow>
-                        <TableCell colSpan={8} className="bg-muted/20">
+                        <TableCell colSpan={7} className="bg-muted/20">
                           <div className="space-y-4 p-4">
                             {/* Secondary Metrics */}
                             {container.observed_at && (
@@ -580,47 +494,6 @@ export const SystemResourcesDashboard: React.FC<SystemResourceProps> = ({
           </CardContent>
         </Card>
       )}
-
-      {/* Confirmation Dialog */}
-      <Dialog
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          setDialogOpen(open);
-          if (!open) setPendingRestartContainer(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{dialogContent?.title}</DialogTitle>
-            <DialogDescription>{dialogContent?.message}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {dialogContent?.title === "Confirm Restart" ? (
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setPendingRestartContainer(null);
-                    setDialogOpen(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={() => {
-                    void handleConfirmRestart();
-                  }}
-                  disabled={adminCommandMutation.isLoading}
-                >
-                  Restart Container
-                </Button>
-              </>
-            ) : (
-              <Button onClick={() => setDialogOpen(false)}>Close</Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 };

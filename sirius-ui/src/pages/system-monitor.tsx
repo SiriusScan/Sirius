@@ -24,7 +24,6 @@ import {
 } from "~/services/healthCheckService";
 import { LogDashboard } from "~/components/LogDashboard";
 import { SystemResourcesDashboard } from "~/components/SystemResourcesDashboard";
-import { DockerLogsViewer } from "~/components/DockerLogsViewer";
 import { api } from "~/utils/api";
 import { useSystemResources } from "~/hooks/useSystemResources";
 import { formatResourceBytes } from "~/utils/systemResourceObservations";

@@ -578,3 +578,72 @@ func TestTestAgentTemplateValidationAndDispatch(t *testing.T) {
 		}
 	})
 }
+
+func TestDeleteAgentTemplateAllowsStoredCustomIDsOutsidePattern(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	state := &templateStoreFixture{values: make(map[string]string)}
+	for id, custom := range map[string]bool{"-telnet-check": true, "acme:telnet": true, "old name": true, "-builtin": false} {
+		if err := templates.WriteTemplate(ctx, state, &templates.TemplateRecord{ID: id, IsCustom: custom, Content: []byte(fixtureYAML)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := fiber.New()
+	app.Delete("/api/agent-templates/:id", func(c *fiber.Ctx) error {
+		return deleteAgentTemplate(c, func() (store.KVStore, error) { return state, nil }, nil)
+	})
+
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"-telnet-check", http.StatusOK},
+		{"acme:telnet", http.StatusOK},
+		{"old%20name", http.StatusOK},
+		{"-builtin", http.StatusBadRequest},
+		{"-telnet-check", http.StatusBadRequest},
+	} {
+		resp, err := app.Test(httptest.NewRequest(http.MethodDelete, "/api/agent-templates/"+tc.path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Fatalf("DELETE %s status = %d, want %d", tc.path, resp.StatusCode, tc.status)
+		}
+	}
+	if len(state.values) != 2 {
+		t.Fatalf("stored keys = %v, want only the built-in template", state.values)
+	}
+}
+
+func TestValidateAgentTemplateChecksID(t *testing.T) {
+	t.Parallel()
+
+	app := fiber.New()
+	app.Post("/validate", ValidateAgentTemplate)
+	for id, want := range map[string]bool{"telnet-check": true, "-telnet-check": false, "acme:telnet": false, "a..b": false} {
+		body, _ := json.Marshal(map[string]string{
+			"content": "id: \"" + id + "\"\ninfo:\n  name: n\n  severity: low\n  description: d\n",
+		})
+		req := httptest.NewRequest(http.MethodPost, "/validate", strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Valid  bool     `json:"valid"`
+			Errors []string `json:"errors"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&result)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Valid != want || (len(result.Errors) == 0) != want {
+			t.Errorf("id %q: valid = %v, errors = %v, want valid %v", id, result.Valid, result.Errors, want)
+		}
+	}
+}

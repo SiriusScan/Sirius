@@ -28,6 +28,14 @@ func (f *monitorReadFixture) GetValue(_ context.Context, key string) (store.Valk
 	return store.ValkeyResponse{Message: store.ValkeyValue{Value: value}}, nil
 }
 
+func (f *monitorReadFixture) ListKeys(context.Context, string) ([]string, error) {
+	keys := make([]string, 0, len(f.values))
+	for key := range f.values {
+		keys = append(keys, key)
+	}
+	return keys, f.errors["list"]
+}
+
 func metricFixture(t *testing.T, name string, observed time.Time, cpu float64, memory int64) string {
 	t.Helper()
 	value, err := json.Marshal(map[string]any{
@@ -161,5 +169,39 @@ func TestResourcesReadLegacyTimingWithoutAssumingMeasurements(t *testing.T) {
 	if data.Summary.PeakCPUPercent != nil || data.Summary.ObservedMemoryBytes == nil ||
 		*data.Summary.ObservedMemoryBytes != 512 {
 		t.Fatalf("unknown measurements contributed to summary: %+v", data.Summary)
+	}
+}
+
+func TestDockerLogsReturnNewestEntriesForContainer(t *testing.T) {
+	values := map[string]string{"system:logs:sirius-api:9999": "{not-json"}
+	for i := 1; i <= 50; i++ {
+		for _, name := range []string{"sirius-api", "sirius-ui"} {
+			values[fmt.Sprintf("system:logs:%s:%d", name, i*100)] =
+				fmt.Sprintf(`{"container_name":%q,"message":"%s-%d"}`, name, name, i)
+		}
+	}
+	reader := NewValkeyMonitorService(&monitorReadFixture{values: values})
+
+	logs, _, err := reader.GetDockerLogs(context.Background(), "sirius-api", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 3 || logs[0].Message != "sirius-api-50" || logs[1].Message != "sirius-api-49" || logs[2].Message != "sirius-api-48" {
+		t.Fatalf("logs = %+v, want the three newest sirius-api entries", logs)
+	}
+
+	all, _, err := reader.GetDockerLogs(context.Background(), "all", 0)
+	if err != nil || len(all) != 100 {
+		t.Fatalf("all logs = %d (err %v), want 100", len(all), err)
+	}
+	if none, _, err := reader.GetDockerLogs(context.Background(), "sirius", 3); err != nil || len(none) != 0 {
+		t.Fatalf("partial container name matched %+v (err %v)", none, err)
+	}
+}
+
+func TestDockerLogsReportListFailure(t *testing.T) {
+	reader := NewValkeyMonitorService(&monitorReadFixture{errors: map[string]error{"list": errors.New("fixture list failed")}})
+	if _, _, err := reader.GetDockerLogs(context.Background(), "all", 3); err == nil {
+		t.Fatal("list failure was not reported")
 	}
 }

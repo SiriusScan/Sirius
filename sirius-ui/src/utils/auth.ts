@@ -36,10 +36,9 @@ export const getBaseUrl = (): string => {
 };
 
 /**
- * Sanitize a post-login return URL so only safe same-origin relative paths
- * (e.g. "/scanner?target=10.0.0.1") are accepted. Blocks absolute URLs,
- * protocol-relative URLs ("//evil.com"), backslash tricks ("/\evil.com"),
- * and malformed encodings.
+ * Sanitize a post-login return URL so only same-origin relative paths
+ * (e.g. "/scanner?target=10.0.0.1") are accepted. The value is resolved the
+ * way a browser resolves it, and the resolved path is what callers navigate to.
  */
 export const sanitizeReturnUrl = (
   raw: string | string[] | undefined,
@@ -48,24 +47,24 @@ export const sanitizeReturnUrl = (
   const candidate = Array.isArray(raw) ? raw[0] : raw;
   if (!candidate) return fallback;
 
-  let decoded: string;
   try {
-    decoded = decodeURIComponent(candidate).trim();
+    const decoded = decodeURIComponent(candidate);
+    // eslint-disable-next-line no-control-regex
+    if (/[\x00-\x1f\x7f\\]/.test(decoded)) return fallback;
+
+    const path = decoded.trim();
+    if (!path.startsWith("/")) return fallback;
+
+    const base = "http://sirius.invalid";
+    const url = new URL(path, base);
+    // Dot segments can resolve to a path that itself starts with "//".
+    if (url.origin !== base || url.pathname.startsWith("//")) return fallback;
+
+    const resolved = `${url.pathname}${url.search}${url.hash}`;
+    return resolved === "/" ? fallback : resolved;
   } catch {
     return fallback;
   }
-
-  if (
-    !decoded ||
-    decoded === "/" ||
-    !/^\/(?!\/)/.test(decoded) ||
-    decoded.startsWith("/\\") ||
-    /[\r\n]/.test(decoded)
-  ) {
-    return fallback;
-  }
-
-  return decoded;
 };
 
 /**

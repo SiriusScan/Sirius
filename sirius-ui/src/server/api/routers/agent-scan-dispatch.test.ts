@@ -177,3 +177,29 @@ test("recordAgentDispatchTerminal finalizes agent sub-scan when 0 agents connect
   assert.equal(after3.status, "failed");
   assert.equal(after3.sub_scans.agent.status, "failed");
 });
+
+test("recordAgentDispatchTerminal derives the final status from every enabled sub-scan", async () => {
+  for (const [network, agent, expected] of [
+    ["failed", "completed", "failed"],
+    ["cancelled", "completed", "cancelled"],
+    ["completed", "failed", "failed"],
+    ["cancelled", "failed", "failed"],
+    ["completed", "completed", "completed"],
+  ] as const) {
+    const current = scan();
+    current.sub_scans.network.status = network;
+    const store = fixture(encode(current));
+    await recordAgentDispatchTerminal(store, "scan-a", agent);
+    const after = JSON.parse(Buffer.from((await store.read())!, "base64").toString("utf-8"));
+    assert.equal(after.status, expected, `network=${network} agent=${agent}`);
+    assert.ok(after.end_time);
+  }
+
+  const disabled = scan();
+  disabled.sub_scans.network.enabled = false;
+  disabled.sub_scans.network.status = "failed";
+  const store = fixture(encode(disabled));
+  await recordAgentDispatchTerminal(store, "scan-a", "completed");
+  const after = JSON.parse(Buffer.from((await store.read())!, "base64").toString("utf-8"));
+  assert.equal(after.status, "completed");
+});

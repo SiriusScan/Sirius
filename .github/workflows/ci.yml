@@ -836,6 +836,13 @@ jobs:
           docker compose "${COMPOSE_ARGS[@]}" ps
           echo "All integration tests passed."
 
+      - name: Upgrade broker and cache data written by v1.3.0
+        if: needs.build-infra.result == 'success'
+        run: |
+          set -euo pipefail
+          bash testing/container-testing/test-rabbitmq-upgrade.sh "${SIRIUS_RABBITMQ_IMAGE}"
+          bash testing/container-testing/test-valkey-upgrade.sh "${SIRIUS_VALKEY_IMAGE}"
+
       - name: Capture diagnostics on failure
         if: failure()
         run: |

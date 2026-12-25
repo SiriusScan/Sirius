@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/SiriusScan/sirius-installer/internal/config"
@@ -35,6 +38,7 @@ type cliOptions struct {
 type grpcTLSResult struct {
 	Generated      bool
 	External       bool
+	NotVisible     bool
 	CertPath       string
 	KeyPath        string
 	NeedsGroupNote bool
@@ -98,7 +102,19 @@ func run(opts cliOptions) error {
 		}
 	}
 
-	merged := config.Merge(templateFile.Values, outputFile.Values, cfgOpts)
+	// Compose also accepts these from the shell. Record them, so that a later
+	// start from another shell mounts the same files.
+	existingVals := make(map[string]string, len(outputFile.Values))
+	for k, v := range outputFile.Values {
+		existingVals[k] = v
+	}
+	for _, key := range []string{"GRPC_TLS_CERT_HOST_PATH", "GRPC_TLS_KEY_HOST_PATH"} {
+		if strings.TrimSpace(existingVals[key]) == "" {
+			existingVals[key] = os.Getenv(key)
+		}
+	}
+
+	merged := config.Merge(templateFile.Values, existingVals, cfgOpts)
 	finalVals, generated, err := config.EnsureRequired(merged, cfgOpts)
 	if err != nil {
 		return err
@@ -113,7 +129,7 @@ func run(opts cliOptions) error {
 	}
 	delete(finalVals, "SIRIUS_API_KEY")
 
-	rendered := config.Render(templateFile, finalVals)
+	rendered := config.RenderExisting(templateFile, outputFile, finalVals)
 	if err := writeSecure(opts.OutputPath, rendered); err != nil {
 		return err
 	}
@@ -139,16 +155,36 @@ func run(opts cliOptions) error {
 		needsGroupNote = true
 	}
 
+	certPath, keyPath := tlsRes.CertPath, tlsRes.KeyPath
+	if tlsRes.External {
+		rootDir := resolveRootDir(opts.OutputPath)
+		certPath, keyPath = resolvePath(certPath, rootDir), resolvePath(keyPath, rootDir)
+	}
+	if problem := tlsPairProblem(certPath, keyPath, time.Now()); problem != "" {
+		fmt.Fprintf(os.Stderr, "Warning: the agent gRPC TLS certificate %s %s. See documentation/GRPC-TLS.md.\n", tlsRes.CertPath, problem)
+	}
+
 	if !opts.Quiet {
 		fmt.Printf("Sirius installer wrote %s\n", opts.OutputPath)
 		fmt.Println("Required startup secrets are configured.")
 		switch {
+		case tlsRes.NotVisible:
+			fmt.Printf("Keeping your agent gRPC TLS files (%s, %s).\n", tlsRes.CertPath, tlsRes.KeyPath)
+			fmt.Println("  The installer cannot see them from its container. Check that both exist and that UID or GID 1001 can read the key.")
 		case tlsRes.External:
 			fmt.Printf("Using configured external agent gRPC TLS files (%s, %s).\n", tlsRes.CertPath, tlsRes.KeyPath)
 		case tlsRes.Generated:
 			fmt.Println("Generated self-signed agent gRPC TLS certificate and key under ./secrets/grpc-server.{crt,key}.")
+			if isUpgradeWithoutTLSPaths(outputFile.Values) {
+				fmt.Println("  Up to v1.3.0 the default location was $HOME/.local/state/sirius/. If your agents trust the files there,")
+				fmt.Println("  keep them: set GRPC_TLS_CERT_HOST_PATH and GRPC_TLS_KEY_HOST_PATH in .env to their full paths and")
+				fmt.Println("  make the key readable by GID 1001 (see documentation/UPGRADE-v1.3.1.md).")
+			}
 		default:
 			fmt.Println("Preserved existing agent gRPC TLS certificate and key under ./secrets/grpc-server.{crt,key}.")
+		}
+		if old := outputFile.Values["IMAGE_TAG"]; old != finalVals["IMAGE_TAG"] {
+			fmt.Printf("Cleared IMAGE_TAG=%s: these Compose files need images from %s or later. Compose now uses 'latest'.\n", old, config.MinImageTag)
 		}
 		if needsGroupNote {
 			fmt.Println("Security note: on multi-user hosts, restrict secret key files to container GID 1001:")
@@ -177,7 +213,8 @@ func run(opts cliOptions) error {
 		fmt.Println("1. Start Sirius: docker compose up -d")
 		fmt.Printf("2. Open %s and sign in:\n", loginURL)
 		fmt.Println("   - Username: admin")
-		fmt.Println("   - Password: INITIAL_ADMIN_PASSWORD (printed above or in .env)")
+		fmt.Println("   - Password: INITIAL_ADMIN_PASSWORD (printed above or in .env) on a new installation.")
+		fmt.Println("     It is only used to create the account. A password you changed in Sirius stays as it is.")
 		fmt.Println("3. Agent gRPC TLS defaults to ./secrets/grpc-server.{crt,key} (override via GRPC_TLS_CERT_HOST_PATH / GRPC_TLS_KEY_HOST_PATH).")
 	}
 	return nil
@@ -272,10 +309,10 @@ func ensureSecretsDir(envOutputPath string) (secDir string, hostUID int, needsGr
 		if ok {
 			hostUID = uid
 		}
-		if err := os.Chmod(secDir, 0o750); err != nil {
+		if _, err := tolerateUnsupported("mode", secDir, os.Chmod(secDir, 0o750)); err != nil {
 			return "", 0, false, fmt.Errorf("chmod secrets directory: %w", err)
 		}
-		if err := chownPath(secDir, hostUID, containerRuntimeGID); err != nil {
+		if _, err := tolerateUnsupported("owner", secDir, chownPath(secDir, hostUID, containerRuntimeGID)); err != nil {
 			return "", 0, false, fmt.Errorf("chown secrets directory: %w", err)
 		}
 		return secDir, hostUID, false, nil
@@ -292,13 +329,55 @@ func applySecretFilePermissions(path string, isPublic bool, hostUID int) error {
 	if isPublic || (!isRunningAsRoot() && !isRunningAsContainerGID()) {
 		mode = 0o644
 	}
-	if err := os.Chmod(path, mode); err != nil {
+	if _, err := tolerateUnsupported("mode", path, os.Chmod(path, mode)); err != nil {
 		return fmt.Errorf("chmod %s: %w", path, err)
 	}
 	if isRunningAsRoot() {
-		if err := chownPath(path, hostUID, containerRuntimeGID); err != nil {
+		changed, err := tolerateUnsupported("owner", path, chownPath(path, hostUID, containerRuntimeGID))
+		if err != nil {
 			return fmt.Errorf("chown %s: %w", path, err)
 		}
+		if !changed {
+			return ensureContainerReadable(path)
+		}
+	}
+	return nil
+}
+
+// tolerateUnsupported turns the errors of file systems that do not store Unix
+// modes or owners (Windows drives in WSL, SMB, some NFS exports) into a warning.
+// It reports whether the change was made, and returns every other error.
+func tolerateUnsupported(what, path string, err error) (bool, error) {
+	if err == nil {
+		return true, nil
+	}
+	for _, code := range []error{syscall.EPERM, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.EINVAL} {
+		if errors.Is(err, code) {
+			fmt.Fprintf(os.Stderr, "Warning: could not set the %s of %s (%v). Continuing with the one it has.\n", what, path, code)
+			return false, nil
+		}
+	}
+	return false, err
+}
+
+// ensureContainerReadable is used when a secret could not be given to the
+// container group. Sirius cannot start without it, so it gets mode 0644 then.
+func ensureContainerReadable(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if containerCanRead(info) {
+		return nil
+	}
+	changed, err := tolerateUnsupported("mode", path, os.Chmod(path, 0o644))
+	if err != nil {
+		return err
+	}
+	if changed {
+		fmt.Fprintf(os.Stderr, "Warning: %s has mode 0644, because the Sirius containers could not read it otherwise. Keep other users out of its directory.\n", path)
+	} else {
+		fmt.Fprintf(os.Stderr, "Warning: make %s readable by UID or GID %d before you start Sirius.\n", path, containerRuntimeGID)
 	}
 	return nil
 }
@@ -360,13 +439,15 @@ func ensureGRPCTLSFiles(envOutputPath, configuredCertPath, configuredKeyPath str
 	defaultCert := filepath.Join(rootDir, "secrets", "grpc-server.crt")
 	defaultKey := filepath.Join(rootDir, "secrets", "grpc-server.key")
 
-	effectiveCert := firstNonEmpty(configuredCertPath, os.Getenv("GRPC_TLS_CERT_HOST_PATH"))
-	effectiveKey := firstNonEmpty(configuredKeyPath, os.Getenv("GRPC_TLS_KEY_HOST_PATH"))
+	effectiveCert := firstNonEmpty(configuredCertPath, defaultCert)
+	effectiveKey := firstNonEmpty(configuredKeyPath, defaultKey)
 
-	if isExternalExistingFile(effectiveCert, defaultCert, rootDir) &&
-		isExternalExistingFile(effectiveKey, defaultKey, rootDir) {
+	// The operator chose these files. Never create or replace anything for them.
+	if !isDefaultPath(effectiveCert, defaultCert, rootDir) || !isDefaultPath(effectiveKey, defaultKey, rootDir) {
 		return grpcTLSResult{
 			External: true,
+			NotVisible: !fileExistsNonEmpty(resolvePath(effectiveCert, rootDir)) ||
+				!fileExistsNonEmpty(resolvePath(effectiveKey, rootDir)),
 			CertPath: effectiveCert,
 			KeyPath:  effectiveKey,
 		}, nil
@@ -379,7 +460,16 @@ func ensureGRPCTLSFiles(envOutputPath, configuredCertPath, configuredKeyPath str
 	certPath := filepath.Join(secDir, "grpc-server.crt")
 	keyPath := filepath.Join(secDir, "grpc-server.key")
 
-	if !force && fileExistsNonEmpty(certPath) && fileExistsNonEmpty(keyPath) {
+	// --force renews the installer's own certificate, not one put here by hand.
+	operatorCert := false
+	if certPEM, err := os.ReadFile(certPath); err == nil && len(certPEM) > 0 {
+		operatorCert = !config.IsGeneratedGRPCServerCert(certPEM)
+	}
+	if operatorCert && !fileExistsNonEmpty(keyPath) {
+		return grpcTLSResult{}, fmt.Errorf("%s exists but %s is missing; add the matching key, or move the certificate away to get a generated pair", certPath, keyPath)
+	}
+
+	if (!force || operatorCert) && fileExistsNonEmpty(certPath) && fileExistsNonEmpty(keyPath) {
 		if err := applySecretFilePermissions(certPath, true, hostUID); err != nil {
 			return grpcTLSResult{}, err
 		}
@@ -412,21 +502,55 @@ func ensureGRPCTLSFiles(envOutputPath, configuredCertPath, configuredKeyPath str
 	}, nil
 }
 
-func isExternalExistingFile(configuredPath, defaultPath, rootDir string) bool {
-	trimmed := strings.TrimSpace(configuredPath)
-	if trimmed == "" {
-		return false
+// tlsPairProblem says what is wrong with an existing pair, or returns "" when it
+// is usable or cannot be read from here.
+func tlsPairProblem(certPath, keyPath string, now time.Time) string {
+	certPEM, certErr := os.ReadFile(certPath)
+	keyPEM, keyErr := os.ReadFile(keyPath)
+	if certErr != nil || keyErr != nil {
+		return ""
 	}
-	resolved := trimmed
-	if !filepath.IsAbs(resolved) {
-		resolved = filepath.Join(rootDir, resolved)
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return "cannot be used with its key: " + err.Error()
 	}
-	absResolved, err1 := filepath.Abs(resolved)
-	absDefault, err2 := filepath.Abs(defaultPath)
-	if err1 == nil && err2 == nil && absResolved == absDefault {
-		return false
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return "cannot be read: " + err.Error()
 	}
-	return fileExistsNonEmpty(resolved)
+	expires := leaf.NotAfter.Format("2006-01-02")
+	switch {
+	case now.After(leaf.NotAfter):
+		return "expired on " + expires
+	case now.Add(60 * 24 * time.Hour).After(leaf.NotAfter):
+		return "expires on " + expires
+	}
+	return ""
+}
+
+func resolvePath(path, rootDir string) string {
+	path = strings.TrimSpace(path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(rootDir, path)
+	}
+	return path
+}
+
+// isDefaultPath compares configuredPath, relative to rootDir as Compose reads
+// it, with the location the installer manages.
+func isDefaultPath(configuredPath, defaultPath, rootDir string) bool {
+	if configuredPath == defaultPath {
+		return true
+	}
+	configured, err1 := filepath.Abs(resolvePath(configuredPath, rootDir))
+	managed, err2 := filepath.Abs(defaultPath)
+	return err1 == nil && err2 == nil && configured == managed
+}
+
+// isUpgradeWithoutTLSPaths recognises an .env written before the installer
+// managed agent TLS files.
+func isUpgradeWithoutTLSPaths(existing map[string]string) bool {
+	return len(existing) > 0 && strings.TrimSpace(existing["GRPC_TLS_CERT_HOST_PATH"]) == ""
 }
 
 func fileExistsNonEmpty(path string) bool {
@@ -457,12 +581,12 @@ func writeSecure(path, content string) error {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("failed writing %s: %w", path, err)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	if _, err := tolerateUnsupported("mode", path, os.Chmod(path, 0o600)); err != nil {
 		return fmt.Errorf("failed setting permissions on %s: %w", path, err)
 	}
 	if isRunningAsRoot() {
 		if hostUID, hostGID, ok := workspaceOwner(path); ok {
-			if err := chownPath(path, hostUID, hostGID); err != nil {
+			if _, err := tolerateUnsupported("owner", path, chownPath(path, hostUID, hostGID)); err != nil {
 				return fmt.Errorf("failed setting ownership on %s: %w", path, err)
 			}
 		}

@@ -373,8 +373,11 @@ RUN chown -R sirius:sirius \
     /sirius-scripts /opt/sirius /system-monitor /app-administrator /home/sirius
 
 # Apply file capabilities for non-root pingpp and Nmap network operations
+# (only capabilities that every supported Compose file grants: the kernel refuses to
+# start a binary whose effective file capabilities the container does not have, and
+# Compose files up to v1.3.0 do not add NET_ADMIN)
 RUN setcap cap_net_raw+ep /app-scanner/scanner && \
-    setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/local/bin/nmap
+    setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/nmap
 
 USER sirius
 

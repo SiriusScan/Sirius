@@ -204,8 +204,9 @@ The Sirius Docker architecture follows a **microservices-oriented containerizati
 - **Technology**: RabbitMQ 3.7.3 with Management UI
 - **Ports**: 5672 (AMQP), 15672 (Management UI)
 - **Dependencies**: None (foundation service)
-- **Health Check**: `rabbitmqctl status`
-- **Resource Limits**: 512MB RAM, 0.5 CPU
+- **Login**: `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` are applied on every start, also to existing data; `guest` is removed
+- **Health Check**: `rabbitmq-diagnostics -q ping`, held back until that login works
+- **Resource Limits**: 768MB RAM, 0.5 CPU
 - **Data Persistence**: `rabbitmq_data` volume
 
 **Key Features**:

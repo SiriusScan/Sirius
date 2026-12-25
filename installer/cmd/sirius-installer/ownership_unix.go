@@ -41,3 +41,18 @@ func workspaceOwner(outputPath string) (uid, gid int, ok bool) {
 func chownPath(path string, uid, gid int) error {
 	return os.Chown(path, uid, gid)
 }
+
+// containerCanRead reports whether a container process with UID and GID
+// containerRuntimeGID can read the file.
+func containerCanRead(info os.FileInfo) bool {
+	mode := info.Mode().Perm()
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		switch {
+		case st.Uid == containerRuntimeGID:
+			return mode&0o400 != 0
+		case st.Gid == containerRuntimeGID:
+			return mode&0o040 != 0
+		}
+	}
+	return mode&0o004 != 0
+}

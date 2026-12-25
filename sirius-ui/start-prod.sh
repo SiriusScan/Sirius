@@ -95,6 +95,9 @@ export UI_DATABASE_URL="${UI_DATABASE_URL:-file:/app/prisma-data/dev.db}"
 
 if [ "$UI_DATABASE_URL" = "file:/app/prisma-data/dev.db" ]; then
     if mkdir -p /app/prisma-data 2>/dev/null && [ -w /app/prisma-data ]; then
+        # Only finds a database in this container or in a mount. The one of a
+        # replaced container is gone; documentation/UPGRADE-v1.3.1.md has the steps
+        # to carry it over before the upgrade.
         if [ ! -f "/app/prisma-data/dev.db" ] && [ -f "/app/prisma/dev.db" ]; then
             echo "📦 Migrating existing SQLite database from /app/prisma/dev.db to /app/prisma-data/dev.db..."
             cp /app/prisma/dev.db /app/prisma-data/dev.db || exit 1
@@ -103,6 +106,8 @@ if [ "$UI_DATABASE_URL" = "file:/app/prisma-data/dev.db" ]; then
                     cp "/app/prisma/dev.db${suffix}" "/app/prisma-data/dev.db${suffix}" || exit 1
                 fi
             done
+        elif [ ! -f "/app/prisma-data/dev.db" ]; then
+            echo "🆕 No login database found; creating one with user admin and INITIAL_ADMIN_PASSWORD."
         fi
     else
         echo "⚠️  /app/prisma-data is not writable; falling back to /app/prisma/dev.db"

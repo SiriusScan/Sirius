@@ -162,6 +162,16 @@ services:
     # Uses bridge networking (from base compose) with explicit port mapping:
     #   50051:50051 - Agent gRPC port
     # This allows native agents on the host to connect via localhost:50051
+    healthcheck:
+      # No scanner process check here: air and "go run" name the process "main",
+      # and it goes away for a moment on every rebuild.
+      test:
+        [
+          "CMD",
+          "bash",
+          "-lc",
+          "command -v psql >/dev/null && command -v curl >/dev/null && [ -r \"$${SIRIUS_API_KEY_FILE:-}\" ] && echo > /dev/tcp/127.0.0.1/$${GRPC_AGENT_PORT:-50051}",
+        ]
     # Required for ICMP probes and privileged Nmap/ping++ fingerprinting
     cap_add:
       - NET_RAW

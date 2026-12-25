@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- [Upgrade guide for v1.3.1](documentation/UPGRADE-v1.3.1.md) with tested steps from v1.2.10 and v1.3.0 and back to v1.3.0.
 - Runtime module update channel in `sirius-engine` for NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) via startup sync, periodic intervals, and on-demand RabbitMQ `scan_control` `{"action":"sync_modules"}` triggers.
 - Embedded Scribe detection module runtime (`github.com/SiriusScan/scribe`) linked into `app-scanner` for sandboxed, capability-gated Lua modules (`scribe/manifest.json`), storing confirmed findings under source `scribe`.
 - Compose, Swarm, and `.env.production.example` passthrough for `NSE_REPO_URL`, `NSE_REPO_REF`, `NSE_SYNC_INTERVAL`, `NSE_AUTO_UPDATE`, `NSE_BASE_PATH`, `AGENT_TEMPLATE_SYNC_INTERVAL`, and `AGENT_TEMPLATE_AUTO_SYNC` with air-gapped opt-out support.
@@ -18,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SIRIUS_NSE_COMMIT_SHA` in `sirius-engine/Dockerfile` now acts as the image-baked fallback/offline baseline rather than the only runtime source of scanner modules when `NSE_AUTO_UPDATE=true`.
 
 ### Fixed
+- RabbitMQ applies `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` to existing data on every start and removes `guest`, so upgrades and changed passwords work without deleting the volume. The container is unhealthy until the login works.
+- Valkey keeps the data of releases that saved it to `dump.rdb` only. Turning on append-only persistence no longer starts those volumes empty.
+- Nmap starts in `sirius-engine` when an older Compose file does not grant `NET_ADMIN`.
+- The installer is rebuilt on every run, keeps a `RABBITMQ_URL` for an external broker, keeps operator TLS files also with `--force`, and keeps `IMAGE_TAG` pins of v1.3.1 or later.
+- The installer continues with a warning on file systems that do not store Unix modes or owners, and warns about an agent TLS certificate that is expired, about to expire or does not match its key.
+- The `sirius-engine` healthcheck reports a stopped scanner process.
+- The Swarm stack publishes the API and agent ports, keeps Valkey and RabbitMQ data in named volumes, and stops when a required value is missing.
 - Newly published modules listed in `defaults.json` (NSE) or flagged `enabled_by_default` (`scribe/manifest.json`) now automatically run in built-in scan profiles (including `high-risk`).
 - Unknown script names in scan profiles no longer fail scans.
 - Negated NSE verdicts are no longer stored as confirmed vulnerability findings.

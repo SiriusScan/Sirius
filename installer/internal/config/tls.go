@@ -15,6 +15,27 @@ import (
 
 const defaultGRPCServerCertDays = 825
 
+const (
+	grpcServerCertCN  = "sirius-engine"
+	grpcServerCertOrg = "Sirius Scan"
+)
+
+// IsGeneratedGRPCServerCert reports whether certPEM was made by
+// GenerateSelfSignedGRPCServerCert, as opposed to one supplied by the operator.
+func IsGeneratedGRPCServerCert(certPEM []byte) bool {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false
+	}
+	return cert.Subject.CommonName == grpcServerCertCN &&
+		len(cert.Subject.Organization) == 1 && cert.Subject.Organization[0] == grpcServerCertOrg &&
+		cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
+}
+
 // GenerateSelfSignedGRPCServerCert creates a self-signed X.509 v3 server
 // certificate (ECDSA P-256) and PKCS#8 PEM private key suitable for the
 // sirius-engine gRPC agent listener out of the box.
@@ -40,8 +61,8 @@ func GenerateSelfSignedGRPCServerCert(now time.Time) (certPEM, keyPEM []byte, er
 	tmpl := &x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
-			CommonName:   "sirius-engine",
-			Organization: []string{"Sirius Scan"},
+			CommonName:   grpcServerCertCN,
+			Organization: []string{grpcServerCertOrg},
 		},
 		NotBefore:             now.Add(-5 * time.Minute),
 		NotAfter:              now.Add(defaultGRPCServerCertDays * 24 * time.Hour),

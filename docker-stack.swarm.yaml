@@ -1,3 +1,8 @@
+# Swarm stack. "docker stack deploy" does not read .env, so export it first:
+#   set -a; . ./.env; set +a
+#   docker stack deploy -c docker-stack.swarm.yaml sirius
+# The external secrets, and values with a $ or a space, are described in
+# documentation/dev/deployment/README.docker-container-deployment.md.
 version: "3.9"
 
 services:
@@ -15,15 +20,23 @@ services:
       - sirius
 
   sirius-valkey:
-    image: valkey/valkey:latest
+    image: ghcr.io/siriusscan/sirius-valkey:${IMAGE_TAG:-latest}
+    volumes:
+      - valkey_data:/data
     networks:
       - sirius
 
   sirius-rabbitmq:
-    image: rabbitmq:3.12-management
+    image: ghcr.io/siriusscan/sirius-rabbitmq:${IMAGE_TAG:-latest}
+    # RabbitMQ stores its data under the host name, so it has to stay the same.
+    hostname: sirius-rabbitmq
     environment:
       - RABBITMQ_DEFAULT_USER=${RABBITMQ_DEFAULT_USER:-sirius}
-      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_DEFAULT_PASS}
+      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required. Export .env first, see the top of this file}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    # The image has the health check for the login above.
+    stop_grace_period: 60s
     networks:
       - sirius
 
@@ -41,11 +54,13 @@ services:
       - POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password
       - VALKEY_HOST=sirius-valkey
       - VALKEY_PORT=6379
-      - RABBITMQ_URL=${RABBITMQ_URL}
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required. Export .env first, see the top of this file}
       - SIRIUS_API_KEY_FILE=/run/secrets/sirius_api_key
     secrets:
       - postgres_password
       - sirius_api_key
+    ports:
+      - "9001:9001"
     networks:
       - sirius
 
@@ -59,11 +74,11 @@ services:
       - NEXT_PUBLIC_SIRIUS_API_URL=${NEXT_PUBLIC_SIRIUS_API_URL:-http://localhost:9001}
       - SIRIUS_API_KEY_FILE=/run/secrets/sirius_api_key
       - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
-      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET}
-      - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD}
+      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:?NEXTAUTH_SECRET is required. Export .env first, see the top of this file}
+      - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:?INITIAL_ADMIN_PASSWORD is required. Export .env first, see the top of this file}
       - VALKEY_HOST=sirius-valkey
       - VALKEY_PORT=6379
-      - RABBITMQ_URL=${RABBITMQ_URL}
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required. Export .env first, see the top of this file}
     secrets:
       - sirius_api_key
     ports:
@@ -85,7 +100,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}
       - VALKEY_HOST=sirius-valkey
       - VALKEY_PORT=6379
-      - RABBITMQ_URL=${RABBITMQ_URL}
+      - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required. Export .env first, see the top of this file}
       - SIRIUS_API_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
       - API_BASE_URL=${SIRIUS_API_URL:-http://sirius-api:9001}
       - SIRIUS_API_KEY_FILE=/run/secrets/sirius_api_key
@@ -109,6 +124,8 @@ services:
       - sirius_api_key
       - grpc_server_cert
       - grpc_server_key
+    ports:
+      - "${GRPC_AGENT_PORT:-50051}:${GRPC_AGENT_PORT:-50051}" # Agent gRPC
     networks:
       - sirius
 
@@ -124,6 +141,8 @@ secrets:
 
 volumes:
   postgres_data:
+  valkey_data:
+  rabbitmq_data:
   ui_auth_data:
 
 networks:

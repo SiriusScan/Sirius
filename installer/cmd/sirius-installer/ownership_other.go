@@ -2,6 +2,8 @@
 
 package main
 
+import "os"
+
 const containerRuntimeGID = 1001
 
 func isRunningAsRoot() bool {
@@ -18,4 +20,8 @@ func workspaceOwner(string) (uid, gid int, ok bool) {
 
 func chownPath(string, int, int) error {
 	return nil
+}
+
+func containerCanRead(os.FileInfo) bool {
+	return true
 }

@@ -97,7 +97,6 @@ services:
       - POSTGRES_DB=${POSTGRES_DB:-sirius}
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}
       - POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}
       - VALKEY_HOST=sirius-valkey
       - VALKEY_PORT=6379
       - RABBITMQ_URL=${RABBITMQ_URL:?RABBITMQ_URL is required. Export .env first, see the top of this file}

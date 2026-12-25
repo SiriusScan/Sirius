@@ -64,7 +64,7 @@ docker compose -f docker-compose.installer.yaml run --rm sirius-installer
 docker compose up -d
 
 # Or specify a version tag
-IMAGE_TAG=v0.4.1 docker compose up -d
+IMAGE_TAG=v1.3.1 docker compose up -d
 
 # Optional: verify the public GHCR contract before pulling
 bash scripts/verify-ghcr-public-access.sh "${IMAGE_TAG:-latest}"
@@ -100,7 +100,7 @@ Images are tagged with the following strategy:
 | -------- | ------------------------ | ----------------------- |
 | `latest` | Latest main branch build | On every push to main   |
 | `beta`   | Beta release candidate   | On main branch pushes   |
-| `v0.4.1` | Version-specific tag     | After the `Publish Release Image Tags` workflow succeeds |
+| `v1.3.1` | Version-specific tag     | After the `Publish Release Image Tags` workflow succeeds |
 | `dev`    | Development builds       | On other branch pushes  |
 | `pr-123` | Pull request builds      | On PR creation/updates  |
 
@@ -144,7 +144,7 @@ Control which images to use with the `IMAGE_TAG` environment variable:
 docker compose up -d
 
 # Use specific version
-IMAGE_TAG=v0.4.1 docker compose up -d
+IMAGE_TAG=v1.3.1 docker compose up -d
 
 # Use beta release
 IMAGE_TAG=beta docker compose up -d
@@ -220,7 +220,7 @@ Use the shared validation script to exercise the same public Compose path that o
 bash scripts/validate-public-compose-path.sh latest
 
 # Validate a published release tag
-bash scripts/validate-public-compose-path.sh v0.4.1
+bash scripts/validate-public-compose-path.sh v1.3.1
 ```
 
 ### Version-Specific Deployment
@@ -229,7 +229,7 @@ Deploy a specific version:
 
 ```bash
 # Set version tag
-export IMAGE_TAG=v0.4.1
+export IMAGE_TAG=v1.3.1
 
 # Confirm the compose-rendered GHCR images are public and readable
 bash scripts/verify-ghcr-public-access.sh "$IMAGE_TAG"
@@ -307,6 +307,8 @@ docker stack deploy -c docker-stack.swarm.yaml sirius
 
 The stack publishes the UI (3000), the API (9001) and the agent listener (`GRPC_AGENT_PORT`, 50051 by default). PostgreSQL, Valkey and RabbitMQ are reachable inside the stack network only. Their data and the UI login database are in named volumes, which are local to a node. On a swarm with several nodes, pin these services to one node or use a volume driver that all nodes share.
 
+The installer's `--force` does not rotate the database password of a running stack: the services keep using the `postgres_password` secret. To change it, change the role's password in PostgreSQL and replace the secret together.
+
 Use `printf '%s'` for `postgres_password` to write the password without a line ending. The PostgreSQL image and Sirius API remove trailing LF bytes when reading a password file. The API container uses a nonempty `DB_PASSWORD` first, then a nonempty `POSTGRES_PASSWORD`, then the mounted file.
 
 ## Troubleshooting
@@ -334,7 +336,7 @@ Use `printf '%s'` for `postgres_password` to write the password without a line e
 
 - Check current IMAGE_TAG: `echo $IMAGE_TAG`
 - Verify image tags: `docker compose images`
-- Pull specific version: `IMAGE_TAG=v0.4.1 docker compose pull`
+- Pull specific version: `IMAGE_TAG=v1.3.1 docker compose pull`
 - Restart services: `docker compose up -d`
 
 ### Services Not Starting
@@ -363,7 +365,7 @@ Use `printf '%s'` for `postgres_password` to write the password without a line e
 
 ### Security
 
-- **Use specific version tags** in production (e.g., `v0.4.1`) instead of `latest`
+- **Use specific version tags** in production (e.g., `v1.3.1`) instead of `latest`
 - **Regularly update images** to get security patches
 - **Scan images** for vulnerabilities using Docker security scanning
 - **Use private registries** for sensitive deployments (if needed)
@@ -407,7 +409,7 @@ Use `printf '%s'` for `postgres_password` to write the password without a line e
 Images are automatically built and pushed by GitHub Actions on:
 
 - Push to `main` branch → `latest` and `beta` tags
-- Manual `Publish Release Image Tags` run → version-specific tag (e.g., `v0.4.1`)
+- Manual `Publish Release Image Tags` run → version-specific tag (e.g., `v1.3.1`)
 - Pull requests → `pr-{number}` tags
 
 ### Deployment Automation

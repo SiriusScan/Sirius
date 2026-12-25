@@ -19,6 +19,11 @@ class PlainScalar {
   toString() {
     return this.text;
   }
+  // js-yaml turns plain objects used as mapping keys into "[object Object]".
+  // With its own tag, a numeric key goes through toString() instead.
+  get [Symbol.toStringTag]() {
+    return "PlainScalar";
+  }
 }
 
 const schema = yaml.DEFAULT_SCHEMA.extend({

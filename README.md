@@ -30,7 +30,7 @@ On first run, `sirius-installer` creates `.env`, writes the internal service key
 
 All six long-running services start automatically once the one-shot `sirius-migrate` service applies core database schema migrations and exits. The installer is idempotent and safe to re-run.
 
-By default the installer leaves `IMAGE_TAG` unset, so Compose pulls **`latest`** from GHCR. To pin a release (for example `v1.0.0` in `.env`), only do so after that tag exists for **all six** container images; verify with `bash scripts/verify-ghcr-public-access.sh v1.0.0` from a shell that is not logged in to `ghcr.io`.
+By default the installer leaves `IMAGE_TAG` unset, so Compose pulls **`latest`** from GHCR. To pin a release (for example `v1.3.1` in `.env`), only do so after that tag exists for **all six** container images; verify with `bash scripts/verify-ghcr-public-access.sh v1.3.1` from a shell that is not logged in to `ghcr.io`. These Compose files need images of `v1.3.1` or newer.
 
 > **Requirements:** Docker Engine 20.10+ with Compose V2, 4 GB RAM, 10 GB disk. Works on Linux, macOS, and Windows (WSL2).
 

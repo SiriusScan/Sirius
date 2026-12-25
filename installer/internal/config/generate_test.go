@@ -450,3 +450,25 @@ func TestGenerateSelfSignedGRPCServerCert(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvValueEncoding(t *testing.T) {
+	for value, want := range map[string]string{
+		"plain":        "plain",
+		"a$b":          "a$$b",
+		"p#w":          "p#w",
+		"p #w$x":       "'p #w$x'",
+		"#start":       "'#start'",
+		" padded ":     "' padded '",
+		`it's #1 "$x"`: `"it's #1 \"$$x\""`,
+		`'\ "`:         `"'\\ \""`,
+		"":             "",
+	} {
+		got := encodeEnvValue(value)
+		if got != want {
+			t.Errorf("encodeEnvValue(%q) = %s, want %s", value, got, want)
+		}
+		if back := decodeEnvValue(got); back != value {
+			t.Errorf("decodeEnvValue(%s) = %q, want %q", got, back, value)
+		}
+	}
+}

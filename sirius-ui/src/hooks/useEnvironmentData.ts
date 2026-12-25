@@ -137,10 +137,9 @@ export function useEnvironmentData(): UseEnvironmentDataReturn {
     vulnerabilityQuery.isLoading ||
     softwareStatsQuery.isLoading;
 
-  const queryError =
-    environmentQuery.error ||
-    vulnerabilityQuery.error ||
-    softwareStatsQuery.error;
+  // Hosts carry their own findings, so a failed vulnerability request falls back
+  // to those counts below instead of hiding the host list.
+  const queryError = environmentQuery.error || softwareStatsQuery.error;
 
   // ── Hosts (straight from environment summary) ─────────────────────────
   const hosts = useMemo<EnvironmentTableData[]>(() => {

@@ -55,8 +55,8 @@ jobs:
           DOCKER_AUTH_CONFIG: ""
         run: |
           set -euo pipefail
-          echo "GH_TOKEN empty=$([ -z \"${GH_TOKEN}\" ] && echo yes || echo no)"
-          echo "GITHUB_TOKEN empty=$([ -z \"${GITHUB_TOKEN}\" ] && echo yes || echo no)"
+          echo "GH_TOKEN empty=$([ -z "${GH_TOKEN}" ] && echo yes || echo no)"
+          echo "GITHUB_TOKEN empty=$([ -z "${GITHUB_TOKEN}" ] && echo yes || echo no)"
           bash scripts/test-community-independence.sh
 
       - name: Source/runtime leakage scan
@@ -133,6 +133,7 @@ jobs:
           echo "GH_TOKEN empty=$([ -z "${GH_TOKEN}" ] && echo yes || echo no)"
           echo "GITHUB_TOKEN empty=$([ -z "${GITHUB_TOKEN}" ] && echo yes || echo no)"
           out="$(mktemp -d)"
+          echo "RELEASE_SOURCE_ARCHIVE=${out}/source.tar.gz" >> "$GITHUB_ENV"
           bash scripts/community-independence/download_public_release.sh \
             --tag "${RELEASE_TAG}" \
             --out-dir "${out}"
@@ -166,5 +167,9 @@ jobs:
           empty_dock="$(mktemp -d)"
           export DOCKER_CONFIG="${empty_dock}"
           echo "DOCKER_CONFIG=${DOCKER_CONFIG} (empty)"
-          # Reuse existing public-stack smoke; do not introduce a mutable latest path.
+          # Images are released together with their Compose files and installer, so
+          # smoke-test the release from its own source rather than from this checkout.
+          release_source="$(mktemp -d)"
+          tar -xzf "${RELEASE_SOURCE_ARCHIVE}" -C "${release_source}" --strip-components=1
+          cd "${release_source}"
           bash scripts/validate-public-compose-path.sh "${IMAGE_TAG}"

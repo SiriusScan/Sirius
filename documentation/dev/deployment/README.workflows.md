@@ -3,7 +3,7 @@ title: "GitHub Actions Workflow Architecture"
 description: "Comprehensive guide to Sirius CI/CD pipeline structure, parallel build jobs, and deployment workflows"
 template: "TEMPLATE.documentation-standard"
 version: "1.0.0"
-last_updated: "2026-07-30"
+last_updated: "2026-12-24"
 author: "Sirius Team"
 tags: ["ci-cd", "github-actions", "docker", "ghcr", "parallel-builds"]
 categories: ["deployment", "automation"]
@@ -139,7 +139,7 @@ The Sirius CI/CD pipeline is implemented in `.github/workflows/ci.yml` and follo
 
 **Triggers on**:
 - Direct pushes to `main` or `sirius-demo` branches
-- Pull requests to `main`
+- Pull requests to `main` or `release/*`
 - Repository dispatch events (submodule updates)
 
 **Outputs**:
@@ -153,7 +153,8 @@ The Sirius CI/CD pipeline is implemented in `.github/workflows/ci.yml` and follo
 # UI changes: Any file in sirius-ui/
 # API changes: Any file in sirius-api/
 # Engine changes: Any file in sirius-engine/ or rabbitmq/
-# Global changes: Dockerfile, docker-compose, .github/ → rebuild all
+# Global changes: Dockerfile, docker-compose, .github/, installer/,
+#   .env.production.example, runtime contract scripts → rebuild all
 ```
 
 ### 2. build-ui (Parallel)
@@ -437,7 +438,7 @@ Value: ghp_xxxxxxxxxxxx
 **Expected timings** (parallel mode):
 - Prebuild validation: 2-3 min
 - Docker builds: 30-40 min (longest service)
-- Integration test: 5 min
+- Integration test: 5 min (includes `scripts/verify-runtime-auth-contract.sh` and `scripts/verify-infrastructure-access.sh`)
 
 **Investigate if**:
 - Build cache not working (check `cache-from: type=gha`)

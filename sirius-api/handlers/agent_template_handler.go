@@ -584,6 +584,8 @@ func ValidateAgentTemplate(c *fiber.Ctx) error {
 
 	if yamlTemplate.ID == "" {
 		errors = append(errors, "Missing required field: id")
+	} else if !isValidAgentTemplateID(yamlTemplate.ID) {
+		errors = append(errors, "Invalid template ID: use up to 128 letters, digits, dots, dashes or underscores, start with a letter or digit, and do not use consecutive dots")
 	}
 	if yamlTemplate.Info.Name == "" {
 		errors = append(errors, "Missing required field: info.name")
@@ -613,8 +615,8 @@ func deleteAgentTemplate(
 	notifyAgents func(templateID, triggeredBy string) error,
 ) error {
 	ctx := context.Background()
-	templateID, ok := parseAgentTemplateIDParam(c)
-	if !ok {
+	templateID, err := url.PathUnescape(c.Params("id"))
+	if err != nil || templateID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Invalid template ID",
 		})
@@ -641,6 +643,13 @@ func deleteAgentTemplate(
 				"error": "Failed to read template metadata",
 			})
 		}
+	}
+	// Custom templates stored before IDs were restricted stay deletable. The
+	// lookup above uses the exact key, so any other such ID is still rejected.
+	if !isValidAgentTemplateID(templateID) && (existing == nil || !existing.IsCustom) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid template ID",
+		})
 	}
 	if existing == nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{

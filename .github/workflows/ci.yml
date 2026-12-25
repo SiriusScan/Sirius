@@ -19,8 +19,9 @@ name: Sirius CI/CD Pipeline
 on:
   push:
     branches: [main, sirius-demo, release/1.2.x, "release/*"]
+  # Pull requests stacked on a release branch get the same builds and tests.
   pull_request:
-    branches: [main]
+    branches: [main, "release/*"]
   repository_dispatch:
     types: [submodule-update]
   workflow_dispatch:
@@ -50,9 +51,9 @@ env:
 jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   # Detect which services need to be built.
-  # Push to main / release/* and workflow_dispatch ALWAYS build all 6 images.
-  # Selective diff detection applies only on pull_request, sirius-demo, and
-  # repository_dispatch.
+  # Push to main / release/*, pull requests into release/*, and workflow_dispatch
+  # ALWAYS build all 6 images. Selective diff detection applies only on pull
+  # requests into main, sirius-demo, and repository_dispatch.
   # ─────────────────────────────────────────────────────────────────────────────
   detect-changes:
     name: Detect Changes
@@ -76,6 +77,7 @@ jobs:
           DISPATCH_SUBMODULE: ${{ github.event.client_payload.submodule }}
           DISPATCH_COMMIT_SHA: ${{ github.event.client_payload.commit_sha }}
           DISPATCH_ENGINE_PROMOTION: ${{ github.event.client_payload.engine_promotion }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -89,6 +91,14 @@ jobs:
           elif [ "${EVENT_NAME}" = "workflow_dispatch" ] || \
                { [ "${EVENT_NAME}" = "push" ] && { [ "${GIT_REF}" = "refs/heads/main" ] || [[ "${GIT_REF}" == refs/heads/release/* ]]; }; }; then
             echo "Full 6-image build required for ${EVENT_NAME} on ${GIT_REF}"
+            echo "sirius_ui_changes=true" >> "$GITHUB_OUTPUT"
+            echo "sirius_api_changes=true" >> "$GITHUB_OUTPUT"
+            echo "sirius_engine_changes=true" >> "$GITHUB_OUTPUT"
+            echo "sirius_infra_changes=true" >> "$GITHUB_OUTPUT"
+          elif [ "${EVENT_NAME}" = "pull_request" ] && [[ "${PR_BASE_REF}" == release/* ]]; then
+            # The integration test falls back to :latest for services that were not
+            # built. Those images come from main, not from the release branch.
+            echo "Full 6-image build required for a pull request into ${PR_BASE_REF}"
             echo "sirius_ui_changes=true" >> "$GITHUB_OUTPUT"
             echo "sirius_api_changes=true" >> "$GITHUB_OUTPUT"
             echo "sirius_engine_changes=true" >> "$GITHUB_OUTPUT"
@@ -129,7 +139,9 @@ jobs:
 
             # Release publication requires all six images from the same commit.
             # Dockerfile, CI, or release metadata tooling changes require a full inventory.
-            if grep -q -E "(Dockerfile|\.github/|docker-compose|^testing/fixtures/core-manifest/|^scripts/(core-manifest/|generate-core-manifest\.sh|snapshot-core-build-inventory\.sh))" changed_files.txt; then
+            # Installer and runtime contract changes are only exercised by the integration
+            # test, which runs when images are built.
+            if grep -q -E "(Dockerfile|\.github/|docker-compose|^installer/|^\.env\.production\.example$|^testing/fixtures/core-manifest/|^scripts/(core-manifest/|generate-core-manifest\.sh|snapshot-core-build-inventory\.sh|verify-runtime-auth-contract\.sh|verify-infrastructure-access\.sh))" changed_files.txt; then
               echo "Docker or CI changes detected, rebuilding everything"
               echo "sirius_ui_changes=true" >> "$GITHUB_OUTPUT"
               echo "sirius_api_changes=true" >> "$GITHUB_OUTPUT"
@@ -224,6 +236,14 @@ jobs:
         run: npm ci
         working-directory: sirius-ui
 
+      - name: Test independent dashboard requests and finding display
+        run: npm run test:dashboard
+        working-directory: sirius-ui
+
+      - name: Test stored port counts and service labels
+        run: npm run test:port-inventory
+        working-directory: sirius-ui
+
       - name: Run network inventory UI and export fixtures
         run: npm run test:network-inventory
         working-directory: sirius-ui
@@ -259,6 +279,29 @@ jobs:
         run: |
           npm run test:scanner-controls
           npm run test:release-ui-fixes
+        working-directory: sirius-ui
+
+      # Finds tests by name, so a new test file runs without a package.json entry.
+      - name: Run every UI unit test
+        run: |
+          mapfile -t tests < <(find src -name '*.test.ts' -o -name '*.test.tsx' | sort)
+          [ "${#tests[@]}" -gt 0 ] || { echo "::error::No UI tests found"; exit 1; }
+          npx tsx --test "${tests[@]}"
+        working-directory: sirius-ui
+
+      # The image build skips type checking and older files still have type errors.
+      # Block on the ones that throw when a page renders: values used before they
+      # are declared or assigned (TS2448, TS2454).
+      - name: Check for UI values used before declaration
+        run: |
+          if ! npx tsc --noEmit > "${RUNNER_TEMP}/tsc.log"; then
+            # Type errors are reported in the log; anything else means tsc did not run.
+            grep -c 'error TS' "${RUNNER_TEMP}/tsc.log" || { cat "${RUNNER_TEMP}/tsc.log"; exit 1; }
+          fi
+          if grep -E 'error TS(2448|2454):' "${RUNNER_TEMP}/tsc.log"; then
+            echo "::error::A value is used before it is declared or assigned"
+            exit 1
+          fi
         working-directory: sirius-ui
 
       - name: Set up Docker Buildx
@@ -497,8 +540,7 @@ jobs:
           go vet ./...
         working-directory: sirius-engine
 
-      - name: Run Engine tests (non-blocking)
-        continue-on-error: true
+      - name: Run Engine tests
         env:
           GOWORK: "off"
         run: go test ./... -short -count=1
@@ -788,6 +830,9 @@ jobs:
           echo "Verifying runtime auth contract..."
           bash scripts/verify-runtime-auth-contract.sh
 
+          echo "Verifying infrastructure port bindings and broker accounts..."
+          bash scripts/verify-infrastructure-access.sh
+
           docker compose "${COMPOSE_ARGS[@]}" ps
           echo "All integration tests passed."
 
@@ -848,6 +893,12 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+
+      - name: Run installer tests
+        env:
+          GOWORK: "off"
+        run: go test ./... -count=1
+        working-directory: installer
 
       - name: Run core-manifest fixture suite
         run: |

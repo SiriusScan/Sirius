@@ -60,6 +60,10 @@ export interface TemplateFormState {
   // Detection configuration
   detectionLogic: DetectionLogic;
   detectionSteps: DetectionStepFormData[];
+
+  // YAML the form was loaded from. Saving merges the form into it, so fields
+  // and step types the form does not show are kept.
+  sourceYaml?: string;
 }
 
 // Validation error structure

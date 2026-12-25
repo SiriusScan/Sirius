@@ -60,7 +60,7 @@ func (h *AppRouteSetter) SetupRoutes(app *fiber.App) {
 		logs, containerNames, err := monitor.GetDockerLogs(c.Context(), containerName, lines)
 		if err == nil {
 			return c.JSON(fiber.Map{
-				"message":   "Docker logs endpoint is working (real data)",
+				"message":   "Docker logs endpoint is working",
 				"timestamp": time.Now(),
 				"container": containerName,
 				"lines":     linesStr,
@@ -73,61 +73,8 @@ func (h *AppRouteSetter) SetupRoutes(app *fiber.App) {
 		}
 		fmt.Printf("Error getting Docker logs: %v\n", err)
 
-		// Fallback to mock data
-		mockLogs := []fiber.Map{
-			{
-				"container": "sirius-api",
-				"timestamp": time.Now().Add(-1 * time.Minute).Format("2006-01-02T15:04:05Z"),
-				"level":     "INFO",
-				"message":   "🚀 Sirius API starting on port 9001...",
-			},
-			{
-				"container": "sirius-api",
-				"timestamp": time.Now().Add(-2 * time.Minute).Format("2006-01-02T15:04:05Z"),
-				"level":     "INFO",
-				"message":   "✅ PostgreSQL database connection established",
-			},
-			{
-				"container": "sirius-ui",
-				"timestamp": time.Now().Add(-3 * time.Minute).Format("2006-01-02T15:04:05Z"),
-				"level":     "INFO",
-				"message":   "Ready - started server on 0.0.0.0:3000",
-			},
-			{
-				"container": "sirius-engine",
-				"timestamp": time.Now().Add(-4 * time.Minute).Format("2006-01-02T15:04:05Z"),
-				"level":     "INFO",
-				"message":   "Scanner service initialized successfully",
-			},
-			{
-				"container": "sirius-postgres",
-				"timestamp": time.Now().Add(-5 * time.Minute).Format("2006-01-02T15:04:05Z"),
-				"level":     "INFO",
-				"message":   "database system is ready to accept connections",
-			},
-		}
-
-		// Filter logs by container if specified
-		if containerName != "all" {
-			filteredLogs := []fiber.Map{}
-			for _, log := range mockLogs {
-				if log["container"] == containerName {
-					filteredLogs = append(filteredLogs, log)
-				}
-			}
-			mockLogs = filteredLogs
-		}
-
-		return c.JSON(fiber.Map{
-			"message":   "Docker logs endpoint is working (mock data)",
-			"timestamp": time.Now(),
-			"container": containerName,
-			"lines":     lines,
-			"logs":      mockLogs,
-			"summary": fiber.Map{
-				"total_logs": len(mockLogs),
-				"containers": []string{"sirius-api", "sirius-ui", "sirius-engine", "sirius-postgres", "sirius-valkey", "sirius-rabbitmq"},
-			},
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "Container logs are unavailable",
 		})
 	})
 

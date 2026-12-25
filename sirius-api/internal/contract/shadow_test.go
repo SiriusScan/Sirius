@@ -63,16 +63,14 @@ func TestShadowDetectorOptionalParam(t *testing.T) {
 	}
 }
 
-func TestShadowAllowlistsDeprecatedDuplicateHostSourceCoverage(t *testing.T) {
+func TestShadowDetectorReportsDuplicateRegistration(t *testing.T) {
 	live := []LiveRoute{
 		{Method: "GET", Path: "/host/source-coverage"},
 		{Method: "GET", Path: "/host/source-coverage"},
 	}
 	findings := FindShadowedFixedRoutes(live)
-	for _, f := range findings {
-		if strings.Contains(f, "/host/source-coverage") {
-			t.Fatalf("deprecated duplicate should be allowlisted: %s", f)
-		}
+	if len(findings) != 1 {
+		t.Fatalf("duplicate registration should be reported once: %v", findings)
 	}
 }
 

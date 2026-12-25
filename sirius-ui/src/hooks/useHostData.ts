@@ -10,6 +10,7 @@ import { useMemo } from "react";
 import { api } from "~/utils/api";
 import { normalizeSeverity } from "~/utils/riskScoreCalculator";
 import { normalizeHostFindings } from "~/components/host/hostFindings";
+import { mergePortSources, onlyOpen } from "~/utils/portInventory";
 import type {
   HostPageData,
   DeduplicatedVulnerability,
@@ -36,33 +37,15 @@ export function useHostData(ip: string | undefined) {
     },
   );
 
-  // ── Deduplicate ports ───────────────────────────────────────────────────
-  const deduplicatedPorts = useMemo<DeduplicatedPort[]>(() => {
-    if (!hostWithSources?.port_sources) return [];
-
-    const portMap = new Map<number, DeduplicatedPort>();
-
-    hostWithSources.port_sources.forEach((portSource) => {
-      const portNumber = portSource.Number;
-
-      if (portMap.has(portNumber)) {
-        const existing = portMap.get(portNumber)!;
-        if (!existing.sources.includes(portSource.source)) {
-          existing.sources.push(portSource.source);
-        }
-      } else {
-        portMap.set(portNumber, {
-          number: portSource.Number,
-          protocol: portSource.Protocol,
-          state: portSource.State,
-          sources: [portSource.source],
-          service: undefined,
-        });
-      }
-    });
-
-    return Array.from(portMap.values());
-  }, [hostWithSources?.port_sources]);
+  // ── Deduplicate ports (number + protocol) with recorded service names ──
+  const deduplicatedPorts = useMemo<DeduplicatedPort[]>(
+    () =>
+      mergePortSources(
+        hostWithSources?.port_sources,
+        hostWithSources?.vulnerability_sources,
+      ),
+    [hostWithSources?.port_sources, hostWithSources?.vulnerability_sources],
+  );
 
   // ── Deduplicate vulnerabilities ─────────────────────────────────────────
   const deduplicatedVulnerabilities = useMemo<DeduplicatedVulnerability[]>(
@@ -122,7 +105,7 @@ export function useHostData(ip: string | undefined) {
       ports: deduplicatedPorts,
       severityCounts,
       vulnerabilityCount: deduplicatedVulnerabilities.length,
-      portCount: deduplicatedPorts.length,
+      portCount: onlyOpen(deduplicatedPorts).length,
       notes: hostWithSources.Notes,
     };
   }, [hostWithSources, deduplicatedVulnerabilities, deduplicatedPorts, severityCounts]);

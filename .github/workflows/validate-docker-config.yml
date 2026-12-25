@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - "docker-compose*.yaml"
+      - "docker-stack.swarm.yaml"
+      - "scripts/verify-infrastructure-access.sh"
       - ".github/workflows/validate-docker-config.yml"
   push:
     branches: [main, "release/*"]
     paths:
       - "docker-compose*.yaml"
+      - "docker-stack.swarm.yaml"
+      - "scripts/verify-infrastructure-access.sh"
       - ".github/workflows/validate-docker-config.yml"
   workflow_dispatch:
 
@@ -51,7 +55,16 @@ jobs:
           echo "Validating docker-compose.yaml + docker-compose.build.yaml..."
           docker compose -f docker-compose.yaml -f docker-compose.build.yaml config --quiet
 
+          echo "Validating docker-compose.installer.yaml..."
+          docker compose -f docker-compose.installer.yaml config --quiet
+
+          echo "Validating docker-stack.swarm.yaml..."
+          docker compose -f docker-stack.swarm.yaml config --quiet
+
           echo "All Docker Compose configurations rendered cleanly."
+
+          echo "Checking default infrastructure port bindings..."
+          bash scripts/verify-infrastructure-access.sh --config
 
       - name: Validate no local files committed
         run: |

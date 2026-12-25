@@ -99,8 +99,8 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
   const [focusSettings, setFocusSettings] = useState<{ id: string; name?: string } | null>(
     null
   );
-  // The explicit NSE list replaced by the default catalog, to go back to.
-  const explicitNseRefs = useRef<string[]>([]);
+  // The selection replaced by the default catalog, to go back to.
+  const beforeCatalog = useRef<Pick<ProfileForm, "nseRefs" | "includeDefaults">>();
   const initializedFor = useRef<string | null>(null);
   // The action bar is portalled to <body>: the app layout's overflow-x
   // makes its column a scroll container, so position: sticky never pins.
@@ -274,8 +274,8 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
 
   // ── Selection handlers ────────────────────────────────────────────────────
   const setDefaultCatalog = (on: boolean) => {
-    if (on) explicitNseRefs.current = form.nseRefs;
-    edit((prev) => setDefaultNseCatalog(prev, on, explicitNseRefs.current));
+    if (on) beforeCatalog.current = form;
+    edit((prev) => setDefaultNseCatalog(prev, on, beforeCatalog.current));
   };
 
   const clearSelections = () =>
@@ -410,7 +410,8 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
             : `${missingScribeModules.length} Scribe modules aren't`}{" "}
           in the current module manifest:{" "}
           <code className="text-yellow-100">{listPreview(missingScribeModules)}</code>. They
-          stay in the profile and run once published.
+          stay in the profile. If one has saved settings, the scanner refuses to start
+          this profile until the module is available again or removed here.
         </>
       ),
       action: {

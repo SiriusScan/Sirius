@@ -281,7 +281,8 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
                   {status === "selected" && !module && catalogLoaded && (
                     <p className="text-xs text-yellow-300">
                       This module is not in the current catalog. Its settings are kept
-                      unchanged and checked by the scanner when the module is available.
+                      unchanged, but the scanner will refuse to start a scan with them until
+                      the module is available. Clear the module from the profile to scan now.
                     </p>
                   )}
                   {module && declarations.length === 0 && (

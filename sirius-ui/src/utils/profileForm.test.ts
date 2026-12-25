@@ -235,8 +235,13 @@ void test("the default NSE catalog round-trips as * and gives way to an explicit
   assert.equal(setNseSelected(form, ["http-title"], false), form);
 
   // Switching the catalog on and off again returns to the earlier list.
-  const back = setDefaultNseCatalog(setDefaultNseCatalog(listed, true), false, listed.nseRefs);
+  const back = setDefaultNseCatalog(setDefaultNseCatalog(listed, true), false, listed);
   assert.deepEqual(back.nseRefs, ["http-title"]);
+
+  // It does not add the Sirius defaults to a profile that left them out.
+  const own = profileToForm({ ...STORED, enabled_scripts: ["http-title"] });
+  const ownBack = setDefaultNseCatalog(setDefaultNseCatalog(own, true), false, own);
+  assert.deepEqual(formToPayload(ownBack, true).enabled_scripts, ["http-title"]);
 });
 
 void test("nulls from the API become usable form values", () => {

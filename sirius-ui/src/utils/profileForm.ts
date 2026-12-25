@@ -233,15 +233,22 @@ export function setNseSelected(
   };
 }
 
-/** Turns the default NSE catalog (`*`) on, or off back to `explicitRefs`. */
+/** Turns the default NSE catalog (`*`) on, or off back to the earlier choice. */
 export function setDefaultNseCatalog(
   form: ProfileForm,
   on: boolean,
-  explicitRefs: readonly string[] = []
+  earlier: Pick<ProfileForm, "nseRefs" | "includeDefaults"> = {
+    nseRefs: [],
+    includeDefaults: true,
+  }
 ): ProfileForm {
   return on
     ? { ...form, nseRefs: [ALL_NSE_SCRIPTS] }
-    : { ...form, nseRefs: [...explicitRefs], includeDefaults: true };
+    : {
+        ...form,
+        nseRefs: [...earlier.nseRefs],
+        includeDefaults: earlier.includeDefaults,
+      };
 }
 
 export function setScribeSelected(

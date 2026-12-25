@@ -492,7 +492,8 @@ export function reviewPolicyArgs(
     if (!entry) {
       warnings.push({
         moduleId: id,
-        message: "Module is not in the current catalog; saved settings are kept unchanged",
+        message: 
+          "Module is not in the current catalog; settings are kept, but scans with this profile will not start until it is available",
       });
       continue;
     }

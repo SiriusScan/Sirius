@@ -102,6 +102,11 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
     if (!formData.id && !formData.name) {
       return; // Don't save empty forms
     }
+    // Drafts are for new templates. One made from an existing template would
+    // later open as a new template and replace the original.
+    if (editingTemplate) {
+      return;
+    }
 
     // Debounce: save after 500ms of inactivity
     const timeoutId = setTimeout(() => {
@@ -117,7 +122,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
 
     // Cleanup: cancel pending save if formData changes again
     return () => clearTimeout(timeoutId);
-  }, [formData]);
+  }, [formData, editingTemplate]);
 
   // Load draft on mount
   useEffect(() => {
@@ -354,7 +359,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
             </div>
 
             <div className="flex flex-shrink-0 items-center gap-3">
-              {formData.id || formData.name ? (
+              {!editingTemplate && (formData.id || formData.name) ? (
                 <Badge className="bg-blue-500/20 text-blue-400">
                   Draft Auto-Saved
                 </Badge>

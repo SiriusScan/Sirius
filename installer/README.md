@@ -24,7 +24,7 @@
 - Warns and continues when the file system does not store Unix modes or owners, for example a Windows drive in WSL or an SMB share. A secret that the containers could not read otherwise then gets mode `0644`
 - Restores host workspace ownership when run as root in Docker:
   - `.env` is owned by the host workspace UID:GID with mode `0600`
-  - `./secrets/` (`0750`), `sirius_api_key.txt` (`0640`), `grpc-server.key` (`0640`), and `grpc-server.crt` (`0644`) are owned by `hostUID:1001` so the host user manages them and all non-root Sirius containers (UID/GID `1001`) can read them with zero world access to private keys
+  - `./secrets/` (`0750`), `sirius_api_key.txt` (`0640`), `grpc-server.key` (`0640`), and `grpc-server.crt` (`0644`) are owned by `hostUID:1001` so the host user manages them and all non-root Sirius containers (GID `1001`) can read them with zero world access to private keys
 - Supports interactive and non-interactive modes, `--force` regeneration, and `--no-print-secrets`
 
 ## Recommended usage from repository root

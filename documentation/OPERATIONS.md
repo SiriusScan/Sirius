@@ -33,7 +33,7 @@ If step 6 returns any lines, capture full logs and investigate before rollout.
 
 ### Migrating existing `.env` deployments to file-based internal key and auto-provisioned gRPC TLS
 
-All application containers (`sirius-ui`, `sirius-api`, `sirius-engine`) run as non-root **UID/GID `1001:1001`** and require the file-backed internal API key mounted at `SIRIUS_API_KEY_FILE` (`/run/secrets/sirius_api_key`, from `./secrets/sirius_api_key.txt`). Plaintext `SIRIUS_API_KEY` env overrides are not supported in the Compose runtime contract.
+All application containers (`sirius-ui`, `sirius-api`, `sirius-engine`) run as non-root users in **group `1001`** and require the file-backed internal API key mounted at `SIRIUS_API_KEY_FILE` (`/run/secrets/sirius_api_key`, from `./secrets/sirius_api_key.txt`). Plaintext `SIRIUS_API_KEY` env overrides are not supported in the Compose runtime contract.
 
 The recommended upgrade path is to re-run the installer (idempotent; preserves existing secrets while migrating a legacy `SIRIUS_API_KEY` from `.env` into `./secrets/sirius_api_key.txt`, provisioning `./secrets/grpc-server.{crt,key}`, and generating non-guest RabbitMQ credentials). See [Upgrading to v1.3.1](./UPGRADE-v1.3.1.md) for all steps, including how to keep a changed UI password:
 

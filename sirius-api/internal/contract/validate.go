@@ -153,8 +153,8 @@ func ValidateContract(live []LiveRoute, class *ClassificationFile, spec *OpenAPI
 		}
 	}
 	for _, finding := range FindShadowedFixedRoutes(live) {
-		// Deprecated duplicates may remain for inventory fidelity (e.g. the second
-		// GET /host/source-coverage). Public/internal shadowed routes are defects.
+		// Only a route classified deprecated may be shadowed by an earlier one.
+		// Public/internal shadowed routes are defects.
 		shadowedKey := shadowedRouteKey(finding)
 		if _, ok := deprecated[shadowedKey]; ok {
 			continue

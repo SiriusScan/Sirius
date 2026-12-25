@@ -116,23 +116,6 @@ export function canonicalizeScriptIds(
 }
 
 /**
- * Expands a wildcard (`*`) NSE selection into the explicit canonical script
- * ids minus one or more unchecked scripts (for example a single script or an
- * entire protocol group).
- */
-export function expandWildcardExcluding(
-  availableCanonicalIds: readonly string[],
-  excludedScriptIds: Iterable<string>
-): string[] {
-  const excluded = new Set(
-    Array.from(excludedScriptIds, (id) => canonicalizeScriptId(id)).filter(
-      Boolean
-    )
-  );
-  return availableCanonicalIds.filter((id) => !excluded.has(id));
-}
-
-/**
  * Summarises the NSE script refs of a profile. Scribe refs are ignored here;
  * use summarizeScribeRefs for those.
  */
@@ -233,13 +216,13 @@ export function summarizeScribeRefs(
   };
 }
 
-// ─── "Include Sirius default modules" ───────────────────────────────────────
+// ─── "Sirius default checks" ───────────────────────────────────────
 
 /**
- * Initial state of the "Include Sirius default modules" toggle. A brand-new
+ * Initial state of the "Sirius default checks" switch. A brand-new
  * profile, a copy of a built-in profile, and a wildcard (`*`) profile start
  * with it on so they keep the coverage of the built-ins (including when `*` is
- * expanded into explicit scripts); an existing non-wildcard custom profile
+ * replaced by an explicit script list); an existing non-wildcard custom profile
  * shows what is stored and is never switched on silently.
  */
 export function initialIncludeDefaults({

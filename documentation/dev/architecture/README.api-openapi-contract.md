@@ -3,7 +3,7 @@ title: "Community API OpenAPI Contract"
 description: "Versioned OpenAPI contract, route classification inventory, and CI drift checks for the Sirius Community Fiber API."
 template: "TEMPLATE.reference"
 version: "1.0.0"
-last_updated: "2026-07-31"
+last_updated: "2026-12-24"
 author: "Development Team"
 tags: ["api", "openapi", "contracts", "fiber", "bifurcation"]
 categories: ["architecture", "api"]
@@ -105,15 +105,16 @@ go test . -run 'TestCommunityRouteInventory|TestLiveRouteContractCoverage' -coun
 
 ### Route shadowing policy
 
-Shadow detection mounts route pairs into a real Fiber app. The deprecated
-duplicate `GET /host/source-coverage` (second registration) is allowlisted for
-inventory fidelity; public/internal shadowed routes fail CI.
+Shadow detection mounts route pairs into a real Fiber app. Shadowed
+public/internal routes, including duplicate registrations, fail CI. No Community
+route is currently shadowed: `GET /host/source-coverage` and
+`GET /host/:id/sources` are each registered once.
 
 ## What It Is
 
 ### Classification Model
 
-Every live Community route from the 74-line Fiber inventory is classified:
+Every live Community route from the 73-route Fiber inventory is classified:
 
 | Class | Meaning |
 | --- | --- |

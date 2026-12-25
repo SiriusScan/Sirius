@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - Unreleased
+
 ### Added
 - [Upgrade guide for v1.3.1](documentation/UPGRADE-v1.3.1.md) with tested steps from v1.2.10 and v1.3.0 and back to v1.3.0.
 - Runtime module update channel in `sirius-engine` for NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) via startup sync, periodic intervals, and on-demand RabbitMQ `scan_control` `{"action":"sync_modules"}` triggers.
@@ -16,9 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architecture and operator runbook documentation for the module channel (`documentation/dev/architecture/README.module-channel.md`) and release pin-bump checklist (`documentation/dev/operations/README.module-channel-release.md`).
 
 ### Changed
+- PostgreSQL, Valkey and RabbitMQ ports bind to `127.0.0.1` by default. Set `SIRIUS_INFRA_BIND_ADDR` to publish them on another address.
+- RabbitMQ uses a generated login instead of `guest`.
+- The installer creates the agent gRPC TLS certificate and key.
+- The UI login database is stored in the `ui_auth_data` volume, so a changed password survives a replaced container.
+- The scan profile editor has one searchable checks picker for NSE scripts and Scribe modules, with module policy settings in the same place.
+- The Restart button on the System Monitor page is removed because most requests never reached their container.
 - `SIRIUS_NSE_COMMIT_SHA` in `sirius-engine/Dockerfile` now acts as the image-baked fallback/offline baseline rather than the only runtime source of scanner modules when `NSE_AUTO_UPDATE=true`.
 
 ### Fixed
+- Dashboard counts load without connected agents, and a slow agent query no longer holds them back.
+- The API answers 404 for unknown hosts. Host pages show stored ports, including IPv6 hosts and ports open on both TCP and UDP.
+- Vulnerability details from the local catalog include the stored references again.
+- System Logs opens without an error and shows the newest entries. The API reports an unavailable log store instead of returning sample lines.
+- Agent templates keep every field when they are saved from the form, and older custom templates can be deleted.
+- A scan with a failed or cancelled part is no longer shown as completed.
 - RabbitMQ applies `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` to existing data on every start and removes `guest`, so upgrades and changed passwords work without deleting the volume. The container is unhealthy until the login works.
 - Valkey keeps the data of releases that saved it to `dump.rdb` only. Turning on append-only persistence no longer starts those volumes empty.
 - Nmap starts in `sirius-engine` when an older Compose file does not grant `NET_ADMIN`.

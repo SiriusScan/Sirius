@@ -156,3 +156,21 @@ void test("new templates round-trip through the form", () => {
 void test("non-mapping content is rejected", () => {
   assert.throws(() => convertYAMLToForm("- a"), /Invalid YAML content/);
 });
+
+void test("numeric mapping keys survive a save", () => {
+  const source = [
+    "id: keyed",
+    "info:",
+    "  name: Keyed",
+    "x-codes:",
+    "  0: ok",
+    "  1: bad",
+    "",
+  ].join("\n");
+  const form = convertYAMLToForm(source);
+  const saved = parse(convertFormToYAML({ ...form, name: "Renamed" })) as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(saved["x-codes"], { "0": "ok", "1": "bad" });
+});

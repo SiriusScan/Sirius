@@ -91,7 +91,7 @@ docker compose down -v --remove-orphans
 docker compose -f docker-compose.installer.yaml run --rm sirius-installer --non-interactive --no-print-secrets
 
 # 3) Validate the public release path for a published tag
-export IMAGE_TAG=v0.4.1
+export IMAGE_TAG=v1.3.1
 bash scripts/validate-public-compose-path.sh "$IMAGE_TAG"
 
 # 4) Verify running container image IDs match pulled release images

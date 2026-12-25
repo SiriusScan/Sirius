@@ -116,11 +116,13 @@ If `sirius-engine` restarts and reports that an agent TLS file is not readable, 
 
 ## Expose infrastructure ports on purpose
 
-If another machine needs PostgreSQL, Valkey or RabbitMQ, set the address of one network interface in `.env` and restart:
+If another machine needs PostgreSQL, Valkey or RabbitMQ, set the address of one network interface in `.env`:
 
 ```dotenv
 SIRIUS_INFRA_BIND_ADDR=192.0.2.10
 ```
+
+Then run `docker compose up -d`. A plain `docker compose restart` does not apply it.
 
 This applies to all four ports. Valkey has no password, so allow only the machines that need access in your firewall. Ports published by Docker can bypass host firewalls such as `ufw`. To open a single port only, leave the setting as it is and add a `docker-compose.override.yaml`:
 
@@ -155,6 +157,8 @@ docker compose exec -e FORCE_RESET_ADMIN_PASSWORD=1 sirius-ui npx prisma db seed
 If `IMAGE_TAG` is not set, `docker compose pull` can bring v1.3.1 images to an installation that still has the files of v1.2.10 or v1.3.0. The new images start with those files. In that case nothing in the table above changes for RabbitMQ and the ports: `guest` keeps working and all ports stay open to the network. Follow the upgrade steps to get the new defaults.
 
 One thing can stop the engine: it now runs as UID and GID 1001, so your agent TLS key must be readable by one of them. See step 3.
+
+The older files also keep the login database inside the `sirius-ui` container. As with every earlier update, replacing that container resets a changed user name or password. To keep it, follow the upgrade steps instead, including step 6.
 
 ## Go back to v1.3.0
 

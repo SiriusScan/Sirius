@@ -15,7 +15,7 @@ When you run the installer:
 docker compose -f docker-compose.installer.yaml run --rm sirius-installer
 ```
 
-`sirius-installer` automatically generates a self-signed X.509 v3 ECDSA P-256 certificate and PKCS#8 private key whenever both files are absent (or when `--force` is passed) and you have not pointed `GRPC_TLS_CERT_HOST_PATH` / `GRPC_TLS_KEY_HOST_PATH` to existing external files:
+`sirius-installer` automatically generates a self-signed X.509 v3 ECDSA P-256 certificate and PKCS#8 private key when they are absent and you have not pointed `GRPC_TLS_CERT_HOST_PATH` / `GRPC_TLS_KEY_HOST_PATH` to files of your own. `--force` renews a pair that the installer made, and keeps a certificate that you placed there yourself:
 
 - Certificate: `./secrets/grpc-server.crt` (valid 825 days; SANs: `DNS:sirius-engine`, `DNS:engine`, `DNS:localhost`, `IP:127.0.0.1`, `IP:::1`; mode `0644`)
 - Private key: `./secrets/grpc-server.key` (PKCS#8 PEM; mode `0640` owned `hostUID:1001` when run via `docker-compose.installer.yaml`)
@@ -23,6 +23,8 @@ docker compose -f docker-compose.installer.yaml run --rm sirius-installer
 `docker-compose.yaml` defaults `GRPC_TLS_CERT_HOST_PATH` and `GRPC_TLS_KEY_HOST_PATH` to `./secrets/grpc-server.crt` and `./secrets/grpc-server.key`, so `docker compose up -d` works out of the box. Both files are ignored by git via `secrets/.gitignore`.
 
 > **Non-root installer runs:** If you invoke `sirius-installer` directly on the host as a non-root user whose primary GID is not `1001`, it writes `secrets/grpc-server.key` readable (`0644`) so Docker containers can open it and prints a reminder to restrict permissions with `sudo chown :1001 && chmod 640` on multi-user hosts.
+
+> **Upgrading from v1.3.0 or earlier:** The default location was `$HOME/.local/state/sirius/`, and the engine ran as UID 999. See [step 3 of the upgrade guide](./UPGRADE-v1.3.1.md#3-check-your-agent-tls-files) to keep those files.
 
 ## Production setup with your own CA / certificate
 
@@ -55,11 +57,23 @@ GRPC_TLS_CERT_HOST_PATH=/etc/sirius/tls/grpc-server.crt
 GRPC_TLS_KEY_HOST_PATH=/etc/sirius/tls/grpc-server.key
 ```
 
-When both paths point to existing files, re-running `sirius-installer` preserves them and skips generating `./secrets/grpc-server.{crt,key}`. Restart `sirius-engine` to load rotated certificates:
+The installer keeps both paths, also with `--force`, and does not generate `./secrets/grpc-server.{crt,key}`. It runs in a container that sees only the Sirius directory, so it cannot check files elsewhere. Restart `sirius-engine` to load rotated certificates:
 
 ```bash
 docker compose up -d --force-recreate sirius-engine
 ```
+
+## Renew the installer's certificate
+
+The installer warns when the certificate has expired, expires within 60 days, or does not match its key. To renew only the certificate that the installer made:
+
+```bash
+rm secrets/grpc-server.crt secrets/grpc-server.key
+docker compose -f docker-compose.installer.yaml run --rm sirius-installer --non-interactive --no-print-secrets
+docker compose up -d --force-recreate sirius-engine
+```
+
+Then give the new `secrets/grpc-server.crt` to every agent that trusts the old one.
 
 ## Agent trust configuration and verification
 

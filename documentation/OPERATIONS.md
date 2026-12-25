@@ -35,7 +35,7 @@ If step 6 returns any lines, capture full logs and investigate before rollout.
 
 All application containers (`sirius-ui`, `sirius-api`, `sirius-engine`) run as non-root **UID/GID `1001:1001`** and require the file-backed internal API key mounted at `SIRIUS_API_KEY_FILE` (`/run/secrets/sirius_api_key`, from `./secrets/sirius_api_key.txt`). Plaintext `SIRIUS_API_KEY` env overrides are not supported in the Compose runtime contract.
 
-The recommended upgrade path is to re-run the installer (idempotent; preserves existing secrets while migrating a legacy `SIRIUS_API_KEY` from `.env` into `./secrets/sirius_api_key.txt`, provisioning `./secrets/grpc-server.{crt,key}`, and generating non-guest RabbitMQ credentials):
+The recommended upgrade path is to re-run the installer (idempotent; preserves existing secrets while migrating a legacy `SIRIUS_API_KEY` from `.env` into `./secrets/sirius_api_key.txt`, provisioning `./secrets/grpc-server.{crt,key}`, and generating non-guest RabbitMQ credentials). See [Upgrading to v1.3.1](./UPGRADE-v1.3.1.md) for all steps, including how to keep a changed UI password:
 
 ```bash
 docker compose -f docker-compose.installer.yaml run --rm sirius-installer --non-interactive --no-print-secrets
@@ -271,8 +271,18 @@ docker exec sirius-postgres psql -U postgres -d sirius -c "SELECT version();"
 ```bash
 docker exec sirius-rabbitmq rabbitmq-diagnostics -q ping
 docker exec sirius-rabbitmq rabbitmqctl list_queues
-# For schema integrity failures, remove old volumes:
-docker compose down -v && docker compose up -d
+# Messages about the broker login start with [sirius-rabbitmq]
+docker compose logs sirius-rabbitmq | grep -F '[sirius-rabbitmq]'
+```
+
+`sirius-rabbitmq` creates the user in `RABBITMQ_DEFAULT_USER`, or updates its password, on every start and then removes `guest`. It stays unhealthy until that login works, and dependent services wait for it. If it stays unhealthy, run the installer again and then `docker compose up -d`. There is no need to delete the `rabbitmq_data` volume.
+
+If the queue data itself is damaged, reset only the broker. This deletes queued messages, not scan results:
+
+```bash
+docker compose rm -sf sirius-rabbitmq
+docker volume rm sirius_rabbitmq_data
+docker compose up -d
 ```
 
 ### Network Issues

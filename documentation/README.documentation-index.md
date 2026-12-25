@@ -35,6 +35,7 @@ This document provides a complete index of all documentation files in the Sirius
 
 ### Contributing
 
+- [UPGRADE-v1.3.1.md](UPGRADE-v1.3.1.md) - Upgrade steps from v1.2.10 and v1.3.0 to v1.3.1, and how to go back
 - [contributing.md](contributing.md) - Complete guide for contributing to Sirius Scan, including development setup and workflows
 - [ABOUT.opensecurity-sirius-relationship.md](dev/ABOUT.opensecurity-sirius-relationship.md) - OpenSecurity sponsorship of SiriusScan and public-first commitment
 

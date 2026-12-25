@@ -25,39 +25,19 @@ FROM rabbitmq:3.12-management
 COPY --from=go-binaries /usr/local/bin/system-monitor /usr/local/bin/system-monitor
 RUN chmod +x /usr/local/bin/system-monitor
 
-# Create startup script with signal handling
-RUN cat <<'EOF' > /usr/local/bin/start-with-monitor.sh
-#!/bin/bash
-set -e
-
-shutdown_handler() {
-    echo "Received signal, forwarding to RabbitMQ..."
-    if [ -n "${RABBITMQ_PID:-}" ]; then
-        kill -TERM "$RABBITMQ_PID" 2>/dev/null || true
-        wait "$RABBITMQ_PID" 2>/dev/null || true
-    fi
-    exit 0
-}
-
-trap shutdown_handler TERM INT
-
-echo "Starting RabbitMQ..."
-docker-entrypoint.sh rabbitmq-server &
-RABBITMQ_PID=$!
-
-echo "Waiting for RabbitMQ to be ready..."
-sleep 10
-
-echo "Starting system monitor..."
-CONTAINER_NAME=sirius-rabbitmq /usr/local/bin/system-monitor >> /tmp/system-monitor.log 2>&1 &
-
-echo "All services started"
-wait "$RABBITMQ_PID"
-EOF
-RUN chmod +x /usr/local/bin/start-with-monitor.sh
+# Startup script: signal handling, broker login reconciliation, system monitor
+COPY start-with-monitor.sh /usr/local/bin/start-with-monitor.sh
+RUN sed -i 's/\r$//' /usr/local/bin/start-with-monitor.sh && \
+    chmod 755 /usr/local/bin/start-with-monitor.sh && \
+    bash -n /usr/local/bin/start-with-monitor.sh
 
 ENV VALKEY_HOST=sirius-valkey
 ENV VALKEY_PORT=6379
 ENV CONTAINER_NAME=sirius-rabbitmq
+
+# The marker exists until the broker accepts the configured login. Keep in sync
+# with docker-compose.yaml, which overrides this healthcheck.
+HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=5 \
+    CMD test ! -e /tmp/sirius-rabbitmq-pending && rabbitmq-diagnostics -q ping
 
 ENTRYPOINT ["/usr/local/bin/start-with-monitor.sh"]

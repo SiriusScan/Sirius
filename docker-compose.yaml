@@ -21,7 +21,7 @@ services:
     hostname: sirius-rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-sirius}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required. Run installer first using docker compose -f docker-compose.installer.yaml run --rm sirius-installer (upgrading? see documentation/UPGRADE-v1.3.1.md)}
       VALKEY_HOST: ${VALKEY_HOST:-sirius-valkey}
       VALKEY_PORT: ${VALKEY_PORT:-6379}
     ports:
@@ -31,10 +31,15 @@ services:
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # The image keeps the marker file until the broker accepts the login above.
+      # Images before v1.3.1 have no marker, so the check is the same as before.
+      test: ["CMD-SHELL", "test ! -e /tmp/sirius-rabbitmq-pending && rabbitmq-diagnostics -q ping"]
       interval: 30s
       timeout: 15s
       retries: 5
+      start_period: 60s
+    # Give the broker time to write its queues to disk.
+    stop_grace_period: 60s
     deploy:
       resources:
         limits:
@@ -295,7 +300,7 @@ services:
           "CMD",
           "bash",
           "-lc",
-          "command -v psql >/dev/null && command -v curl >/dev/null && [ -r \"$${SIRIUS_API_KEY_FILE:-}\" ] && (pgrep -f '/scanner' >/dev/null || pgrep -x scanner >/dev/null) && echo > /dev/tcp/127.0.0.1/$${GRPC_AGENT_PORT:-50051}",
+          "command -v psql >/dev/null && command -v curl >/dev/null && [ -r \"$${SIRIUS_API_KEY_FILE:-}\" ] && pgrep -x scanner >/dev/null && echo > /dev/tcp/127.0.0.1/$${GRPC_AGENT_PORT:-50051}",
         ]
       interval: 30s
       timeout: 10s

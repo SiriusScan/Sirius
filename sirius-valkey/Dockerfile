@@ -42,11 +42,35 @@ shutdown_handler() {
 trap shutdown_handler TERM INT
 
 echo "Starting Valkey..."
-docker-entrypoint.sh valkey-server --appendonly yes "$@" &
+# With appendonly on, Valkey reads only the append-only files and ignores an
+# existing dump.rdb. Volumes from releases up to v1.3.0 have nothing but that
+# dump, so load it first and then let Valkey write the append-only files from it.
+IMPORT_DUMP=no
+if [ -s /data/dump.rdb ] && [ ! -e /data/appendonlydir/appendonly.aof.manifest ]; then
+    IMPORT_DUMP=yes
+    docker-entrypoint.sh valkey-server --appendonly no "$@" &
+else
+    docker-entrypoint.sh valkey-server --appendonly yes "$@" &
+fi
 VALKEY_PID=$!
 
 echo "Waiting for Valkey to be ready..."
-sleep 5
+until [ "$(valkey-cli ping 2>/dev/null)" = "PONG" ]; do
+    if ! kill -0 "$VALKEY_PID" 2>/dev/null; then
+        wait "$VALKEY_PID"
+        exit 1
+    fi
+    sleep 1 &
+    wait $!
+done
+
+if [ "$IMPORT_DUMP" = "yes" ]; then
+    if [ "$(valkey-cli config set appendonly yes)" = "OK" ]; then
+        echo "Loaded the existing dump.rdb and turned on append-only persistence."
+    else
+        echo "WARNING: could not turn on append-only persistence; data is still saved to dump.rdb."
+    fi
+fi
 
 echo "Starting system monitor..."
 CONTAINER_NAME=sirius-valkey /usr/local/bin/system-monitor >> /tmp/system-monitor.log 2>&1 &
@@ -54,7 +78,7 @@ CONTAINER_NAME=sirius-valkey /usr/local/bin/system-monitor >> /tmp/system-monito
 echo "All services started"
 wait "$VALKEY_PID"
 EOF
-RUN chmod +x /usr/local/bin/start-with-monitor.sh
+RUN chmod +x /usr/local/bin/start-with-monitor.sh && /bin/sh -n /usr/local/bin/start-with-monitor.sh
 
 ENV VALKEY_HOST=sirius-valkey
 ENV VALKEY_PORT=6379

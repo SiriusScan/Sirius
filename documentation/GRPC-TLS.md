@@ -24,11 +24,11 @@ docker compose -f docker-compose.installer.yaml run --rm sirius-installer
 
 > **Non-root installer runs:** If you invoke `sirius-installer` directly on the host as a non-root user whose primary GID is not `1001`, it writes `secrets/grpc-server.key` readable (`0644`) so Docker containers can open it and prints a reminder to restrict permissions with `sudo chown :1001 && chmod 640` on multi-user hosts.
 
-> **Upgrading from v1.3.0 or earlier:** The default location was `$HOME/.local/state/sirius/`, and the engine ran as UID 999. See [step 3 of the upgrade guide](./UPGRADE-v1.3.1.md#3-check-your-agent-tls-files) to keep those files.
+> **Upgrading from v1.3.0 or earlier:** The default location was `$HOME/.local/state/sirius/`. See [step 3 of the upgrade guide](./UPGRADE-v1.3.1.md#3-check-your-agent-tls-files) to keep those files.
 
 ## Production setup with your own CA / certificate
 
-For production deployments, issue a certificate from your organization's CA with Subject Alternative Names matching the DNS names or IP addresses that remote agents connect to, place the files outside version control, grant read access to UID/GID `1001` (never world-readable `0644`), and point `.env` to them.
+For production deployments, issue a certificate from your organization's CA with Subject Alternative Names matching the DNS names or IP addresses that remote agents connect to, place the files outside version control, grant read access to group `1001` (never world-readable `0644`), and point `.env` to them.
 
 ### Option 1: Group ownership (`hostUID:1001`, mode `0640`)
 
@@ -44,8 +44,8 @@ sudo install -m 0640 -o "$(id -u)" -g 1001 /path/to/server.key /etc/sirius/tls/g
 sudo install -d -m 0750 /etc/sirius/tls
 sudo install -m 0644 /path/to/fullchain.crt /etc/sirius/tls/grpc-server.crt
 sudo install -m 0600 /path/to/server.key /etc/sirius/tls/grpc-server.key
-sudo setfacl -m u:1001:rx /etc/sirius/tls
-sudo setfacl -m u:1001:r /etc/sirius/tls/grpc-server.key
+sudo setfacl -m g:1001:rx /etc/sirius/tls
+sudo setfacl -m g:1001:r /etc/sirius/tls/grpc-server.key
 ```
 
 ### Point Compose at the external files

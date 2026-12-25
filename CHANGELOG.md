@@ -22,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RabbitMQ uses a generated login instead of `guest`.
 - The installer creates the agent gRPC TLS certificate and key.
 - The UI login database is stored in the `ui_auth_data` volume, so a changed password survives a replaced container.
-- The scan profile editor has one searchable checks picker for NSE scripts and Scribe modules, with module policy settings in the same place.
 - The Restart button on the System Monitor page is removed because most requests never reached their container.
 - `SIRIUS_NSE_COMMIT_SHA` in `sirius-engine/Dockerfile` now acts as the image-baked fallback/offline baseline rather than the only runtime source of scanner modules when `NSE_AUTO_UPDATE=true`.
 

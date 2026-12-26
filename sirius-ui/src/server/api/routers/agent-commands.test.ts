@@ -113,23 +113,29 @@ test("terminal and agent requests read only their own replies", async (t) => {
   await t.test("a reply queue re-created after the caller gave up is deleted again", async (t) => {
     const broker = useBroker();
     const published = new Promise<void>((resolve) => (broker.onPublish = () => resolve()));
-    // The installed Node 18 types do not know mock.timers.
-    const { timers } = t.mock as unknown as {
-      timers: { enable(options: { apis: string[] }): void; tick(ms: number): void };
+    // Node 18's mock timers return numbers, but the cleanup timers call unref().
+    const scheduled = new Map<number, () => void>();
+    t.mock.method(globalThis, "setTimeout", (callback: () => void, ms: number) => {
+      scheduled.set(ms, callback);
+      return { unref() {} };
+    });
+    const fire = (ms: number) => {
+      const callback = scheduled.get(ms);
+      assert.ok(callback, `expected a timer at ${ms} ms`);
+      callback();
     };
-    timers.enable({ apis: ["setTimeout"] });
     const pending = assert.rejects(
       caller.terminal.executeCommand({ command: "Start-Sleep 60", target: { type: "engine" } }),
       { message: /Check the target before retrying/ }
     );
     await published;
-    timers.tick(30_000);
+    fire(30_000);
     await pending;
     await settle();
     const deletion = `delete ${String(broker.published[0]?.body.responseQueue)}`;
     const count = () => broker.calls.filter((call) => call === deletion).length;
     assert.equal(count(), 1);
-    timers.tick(60_000);
+    fire(60_000);
     await settle();
     assert.equal(count(), 2);
   });

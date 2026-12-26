@@ -489,8 +489,10 @@ export const ScribeModuleLibrary: React.FC<{
         <div>
           <h2 className="text-xl font-bold text-white">Scribe Modules</h2>
           <p className="mt-1 text-sm text-gray-400">
-            Read-only modules delivered by the module channel. Modules marked
-            &ldquo;Runs by default&rdquo; are always included in built-in profiles.
+            Read-only modules delivered by the module channel.{" "}
+            {!isError && (modules.some((module) => module.enabledByDefault)
+              ? "Built-in profiles include modules marked “Runs by default”."
+              : "This catalog has no default modules.")}
           </p>
         </div>
         <div className="relative w-full max-w-xs">
@@ -582,7 +584,7 @@ export const ScribeModuleLibrary: React.FC<{
         </div>
       )}
 
-      <ScribeModuleViewer module={viewing} onClose={() => setViewing(null)} />
+      {viewing && <ScribeModuleViewer module={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 };

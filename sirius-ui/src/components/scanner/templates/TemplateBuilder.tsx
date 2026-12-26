@@ -41,6 +41,8 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Saving a template that could not be read would drop its detection steps.
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const [stepForm, setStepForm] = useState<StepFormState>({
     isVisible: false,
@@ -50,6 +52,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
 
   // Load editing template if provided
   useEffect(() => {
+    setLoadFailed(false);
     if (editingTemplate) {
       // If template has YAML content, parse it to populate the form
       if (editingTemplate.content) {
@@ -59,7 +62,8 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
           console.log("✅ Loaded template for editing:", parsedForm);
         } catch (error) {
           console.error("Failed to parse template content:", error);
-          // Fallback to basic metadata if YAML parsing fails
+          // Show the basic metadata, but do not allow saving over the original
+          setLoadFailed(true);
           setFormData({
             id: editingTemplate.id,
             name: editingTemplate.name,
@@ -98,6 +102,11 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
     if (!formData.id && !formData.name) {
       return; // Don't save empty forms
     }
+    // Drafts are for new templates. One made from an existing template would
+    // later open as a new template and replace the original.
+    if (editingTemplate) {
+      return;
+    }
 
     // Debounce: save after 500ms of inactivity
     const timeoutId = setTimeout(() => {
@@ -113,7 +122,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
 
     // Cleanup: cancel pending save if formData changes again
     return () => clearTimeout(timeoutId);
-  }, [formData]);
+  }, [formData, editingTemplate]);
 
   // Load draft on mount
   useEffect(() => {
@@ -350,7 +359,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
             </div>
 
             <div className="flex flex-shrink-0 items-center gap-3">
-              {formData.id || formData.name ? (
+              {!editingTemplate && (formData.id || formData.name) ? (
                 <Badge className="bg-blue-500/20 text-blue-400">
                   Draft Auto-Saved
                 </Badge>
@@ -364,7 +373,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
               </Button>
               <Button
                 onClick={handleSave}
-                disabled={isSaving}
+                disabled={isSaving || loadFailed}
                 
               >
                 <Save className="mr-2 h-4 w-4" />
@@ -384,6 +393,17 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
             <CheckCircle className="h-4 w-4 text-green-400" />
             <AlertDescription className="text-green-400">
               Template saved successfully! Redirecting...
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {loadFailed && (
+          <Alert className="mb-6 border-red-500/30 bg-red-500/10">
+            <AlertCircle className="h-4 w-4 text-red-400" />
+            <AlertDescription className="text-red-400">
+              This template could not be read, so it cannot be edited here.
+              Saving would remove its detection steps. Correct its YAML file and
+              upload it again.
             </AlertDescription>
           </Alert>
         )}

@@ -121,6 +121,17 @@ if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then
     export POSTGRES_PASSWORD
 fi
 
+# The agent listener needs both TLS files.
+if [ "${GRPC_TRANSPORT:-}" = "tls" ]; then
+    for tls_file in "${GRPC_TLS_CERT_FILE:-}" "${GRPC_TLS_KEY_FILE:-}"; do
+        if [ -n "$tls_file" ] && [ ! -r "$tls_file" ]; then
+            echo "Error: agent gRPC TLS file is not readable by UID $(id -u) / GID $(id -g): $tls_file"
+            echo "Check GRPC_TLS_CERT_HOST_PATH and GRPC_TLS_KEY_HOST_PATH, then on the host: chgrp 1001 <file> && chmod 640 <file>"
+            exit 1
+        fi
+    done
+fi
+
 validate_required_env() {
     local var_name=$1
     local value

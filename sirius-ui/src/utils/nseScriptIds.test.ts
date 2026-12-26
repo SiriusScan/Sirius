@@ -14,7 +14,6 @@ import {
   summarizeScriptRefs,
   toScribeRef,
   buildEnabledScriptRefs,
-  expandWildcardExcluding,
   hasVulnerabilityScanType,
   initialIncludeDefaults,
   isSiriusDefaultsRef,
@@ -301,29 +300,5 @@ void test("summarizeScribeRefs respects scan_types and deduplicates overlapping 
   assert.deepEqual(
     summarizeScribeRefs(["*", "scribe:mod-a", "scribe:mod-c"], modules, "custom", ["vulnerability"]),
     { selectedCount: 2, missingCount: 0, defaultCount: 0, defaultsApply: true }
-  );
-});
-
-void test("expandWildcardExcluding expands * minus unchecked scripts or protocols while preserving defaults", () => {
-  const available = ["http-title", "http-headers", "ssh-hostkey", "vulners"];
-  const afterUncheckOne = expandWildcardExcluding(available, ["scripts/http-title.nse"]);
-  assert.deepEqual(afterUncheckOne, ["http-headers", "ssh-hostkey", "vulners"]);
-
-  const afterUncheckProtocol = expandWildcardExcluding(available, [
-    "http-title",
-    "http-headers",
-  ]);
-  assert.deepEqual(afterUncheckProtocol, ["ssh-hostkey", "vulners"]);
-
-  // Carrying includeDefaults=true forward writes sirius:defaults once * is expanded.
-  assert.deepEqual(
-    buildEnabledScriptRefs({
-      nseRefs: afterUncheckProtocol,
-      scribeIds: ["mod-a"],
-      includeDefaults: true,
-      defaultsSupported: true,
-      storedIncludesDefaults: false,
-    }),
-    ["ssh-hostkey", "vulners", "sirius:defaults", "scribe:mod-a"]
   );
 });

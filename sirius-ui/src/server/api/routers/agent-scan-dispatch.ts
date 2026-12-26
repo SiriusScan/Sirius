@@ -98,16 +98,16 @@ export async function recordAgentDispatchTerminal(
 
     agent.status = terminalStatus;
 
-    const otherActive = Object.entries(scan.sub_scans ?? {}).some(
-      ([key, sub]) => key !== "agent" && sub?.enabled && active(sub.status)
-    );
-    if (!otherActive) {
-      const anyNetworkCompleted = scan.sub_scans?.network?.enabled &&
-        scan.sub_scans.network.status === "completed";
-      scan.status =
-        terminalStatus === "failed" && !anyNetworkCompleted
-          ? "failed"
-          : "completed";
+    const statuses = Object.values(scan.sub_scans ?? {})
+      .filter((sub) => sub?.enabled)
+      .map((sub): string => sub.status);
+    if (!statuses.some(active)) {
+      // Same rule as the scanner and agent services, which also finalize scans.
+      scan.status = statuses.includes("failed")
+        ? "failed"
+        : statuses.includes("cancelled")
+        ? "cancelled"
+        : "completed";
       if (!scan.end_time) {
         scan.end_time = nowIso();
       }

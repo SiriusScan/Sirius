@@ -52,19 +52,21 @@ PGDB_RUNTIME="${POSTGRES_DB:-sirius}"
 
 if [ -n "${POSTGRES_PASSWORD:-}" ]; then
     echo "Reconciling PostgreSQL user password from environment..."
-    ATTEMPT=0
+    # First-time setup or crash recovery can take minutes on a slow host. Giving
+    # up here would stop PostgreSQL in the middle of it, so wait while it runs.
     until pg_isready -h 127.0.0.1 -U "$PGUSER_RUNTIME" >/dev/null 2>&1; do
-        ATTEMPT=$((ATTEMPT + 1))
-        if [ "$ATTEMPT" -ge 60 ]; then
-            echo "PostgreSQL readiness timeout during password reconciliation"
+        if ! kill -0 "$POSTGRES_PID" 2>/dev/null; then
+            echo "PostgreSQL stopped before it was ready"
             exit 1
         fi
         sleep 1
     done
 
     ESCAPED_POSTGRES_PASSWORD=$(printf "%s" "$POSTGRES_PASSWORD" | sed "s/'/''/g")
-    if ! psql -v ON_ERROR_STOP=1 -U "$PGUSER_RUNTIME" -d "$PGDB_RUNTIME" \
-        -c "ALTER ROLE \"$PGUSER_RUNTIME\" WITH PASSWORD '$ESCAPED_POSTGRES_PASSWORD';"; then
+    # Standard input keeps the password out of the process list
+    if ! printf "ALTER ROLE \"%s\" WITH PASSWORD '%s';\n" \
+        "$PGUSER_RUNTIME" "$ESCAPED_POSTGRES_PASSWORD" |
+        psql -v ON_ERROR_STOP=1 -U "$PGUSER_RUNTIME" -d "$PGDB_RUNTIME"; then
         echo "Failed to reconcile PostgreSQL password from environment"
         exit 1
     fi

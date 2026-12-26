@@ -363,9 +363,12 @@ RUN dos2unix /start.sh /start-enhanced.sh && \
     chmod +x /start.sh /start-enhanced.sh && \
     /bin/bash -n /start-enhanced.sh
 
-# Non-root user pinned to UID/GID 1001:1001 with home directory for secret/volume parity
+# Non-root user. GID 1001 reads the ./secrets files that the installer writes. UID 999
+# and the extra group 999 are the IDs used up to v1.3.0, so an agent TLS key that was
+# opened to that user stays readable after an update.
 RUN groupadd -g 1001 -r sirius && \
-    useradd -u 1001 -g sirius -r -m -d /home/sirius -s /bin/bash sirius
+    groupadd -g 999 -r sirius-legacy && \
+    useradd -u 999 -g sirius -G sirius-legacy -r -m -d /home/sirius -s /bin/bash sirius
 
 # Change ownership for non-root execution (must precede setcap since chown clears capabilities)
 RUN chown -R sirius:sirius \
@@ -373,8 +376,11 @@ RUN chown -R sirius:sirius \
     /sirius-scripts /opt/sirius /system-monitor /app-administrator /home/sirius
 
 # Apply file capabilities for non-root pingpp and Nmap network operations
+# (only capabilities that every supported Compose file grants: the kernel refuses to
+# start a binary whose effective file capabilities the container does not have, and
+# Compose files up to v1.3.0 do not add NET_ADMIN)
 RUN setcap cap_net_raw+ep /app-scanner/scanner && \
-    setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/local/bin/nmap
+    setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/nmap
 
 USER sirius
 

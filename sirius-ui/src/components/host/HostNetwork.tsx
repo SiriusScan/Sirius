@@ -5,6 +5,7 @@ import { useRouter } from "next/router";
 import { SourceBadge } from "~/components/shared/SourceBadge";
 import { SECTION_HEADER } from "~/utils/themeConstants";
 import type { HostPageData, DeduplicatedPort } from "./types";
+import { onlyOpen } from "~/utils/portInventory";
 
 interface HostNetworkProps {
   host: HostPageData;
@@ -24,7 +25,9 @@ export const HostNetwork: React.FC<HostNetworkProps> = ({ host }) => {
     systemFingerprint?.fingerprint?.network?.interfaces ?? [];
   const dnsServers =
     systemFingerprint?.fingerprint?.network?.dns_servers ?? [];
+  // Every stored observation is listed; only ports recorded as open are counted.
   const ports = host.ports;
+  const openCount = onlyOpen(ports).length;
 
   const handleScanNow = () => {
     void router.push(`/scanner?target=${encodeURIComponent(host.ip)}`);
@@ -115,7 +118,7 @@ export const HostNetwork: React.FC<HostNetworkProps> = ({ host }) => {
           <h3 className={SECTION_HEADER}>
             Ports
             {ports.length > 0 && (
-              <span className="ml-2 text-gray-500">({ports.length})</span>
+              <span className="ml-2 text-gray-500">({openCount} open)</span>
             )}
           </h3>
         </div>
@@ -132,15 +135,9 @@ export const HostNetwork: React.FC<HostNetworkProps> = ({ host }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-violet-500/5">
-                {[...ports]
-                  .sort(
-                    (a, b) =>
-                      a.number - b.number ||
-                      (a.protocol ?? "tcp").localeCompare(b.protocol ?? "tcp"),
-                  )
-                  .map((port: DeduplicatedPort) => (
+                {ports.map((port: DeduplicatedPort) => (
                     <tr
-                      key={`${port.protocol ?? "tcp"}:${port.number}`}
+                      key={`${port.number}/${port.protocol}`}
                       className="text-gray-300"
                     >
                       <td className="py-1.5 pr-4 font-mono font-medium text-white">

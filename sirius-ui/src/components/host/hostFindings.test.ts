@@ -284,3 +284,27 @@ void test("a newer resolved copy of an observation does not hide an active one",
     assert.equal(finding?.description, "active copy");
   }
 });
+
+test("long Scribe text appears once in source evidence with bounded previews", () => {
+  const text = "Summary\n" + "recorded observation ".repeat(50);
+  const [item] = normalizeHostFindings([row({
+    source: "scribe", Title: text, Description: text,
+    finding: { title: text, description: text, metadata: { evidence: text.trim() } },
+  })]);
+  assert.equal(item?.title, "Summary…");
+  assert.equal(item?.description, "Summary…");
+  assert.deepEqual(item?.observations[0]?.snapshot?.evidence, [
+    { label: "Evidence", text: text.trim() },
+  ]);
+});
+
+test("older Scribe records keep full evidence without a source snapshot", () => {
+  const text = "legacy observation ".repeat(30).trim();
+  const [item] = normalizeHostFindings([
+    row({ VID: "SCRIBE-LEGACY-FIXTURE", Title: text, Description: text }),
+  ]);
+  assert.ok(item && item.description.length <= 180);
+  assert.deepEqual(item.observations[0]?.snapshot?.evidence, [
+    { label: "Recorded text", text },
+  ]);
+});

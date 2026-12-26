@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -19,19 +20,43 @@ type Options struct {
 	CORSAllowedOrigin string
 }
 
-// templateAuthoritativeKeys are keys whose template definition always wins,
-// even when the user's existing .env has a non-empty value. This exists so
-// that intentional template changes (e.g. clearing IMAGE_TAG so compose can
-// resolve the default `latest` tag) propagate to upgraders. Without this,
-// stale values written by older template versions become permanently sticky
-// because Merge otherwise prefers any non-empty existing value.
-//
-// Only add a key here when the template is the source of truth for it AND
-// shipping a stale legacy value would break upgrades. IMAGE_TAG is the
-// canonical case: v1.0.0's template hard-coded IMAGE_TAG=v1.0.0, which
-// pinned every upgrader to that release until manually edited.
-var templateAuthoritativeKeys = map[string]struct{}{
-	"IMAGE_TAG": {},
+// MinImageTag is the oldest release whose images work with the Compose files in
+// this repository. Older images lack the broker login handling and the
+// persistent UI login database that these files rely on.
+const MinImageTag = "v1.3.1"
+
+// IsOutdatedImageTag reports whether tag pins a release older than MinImageTag.
+// Templates up to v1.0.0 wrote such a pin themselves, and keeping it would leave
+// an upgraded checkout on old images. Newer releases and tags that are not
+// release numbers (latest, sha-..., local builds) are deliberate choices.
+func IsOutdatedImageTag(tag string) bool {
+	have, ok := parseRelease(tag)
+	if !ok {
+		return false
+	}
+	oldest, _ := parseRelease(MinImageTag)
+	for i := range have {
+		if have[i] != oldest[i] {
+			return have[i] < oldest[i]
+		}
+	}
+	return false
+}
+
+func parseRelease(tag string) (out [3]int, ok bool) {
+	core, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(tag), "v"), "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != len(out) {
+		return out, false
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 func Merge(templateVals, existingVals map[string]string, opts Options) map[string]string {
@@ -40,10 +65,8 @@ func Merge(templateVals, existingVals map[string]string, opts Options) map[strin
 		out[k] = v
 	}
 	for k, v := range existingVals {
-		if _, authoritative := templateAuthoritativeKeys[k]; authoritative {
-			if _, definedInTemplate := templateVals[k]; definedInTemplate {
-				continue
-			}
+		if _, inTemplate := templateVals[k]; k == "IMAGE_TAG" && inTemplate && IsOutdatedImageTag(v) {
+			continue
 		}
 		if strings.TrimSpace(v) != "" {
 			out[k] = v
@@ -71,18 +94,8 @@ func EnsureRequired(values map[string]string, opts Options) (map[string]string, 
 		generated["POSTGRES_PASSWORD"] = s
 	}
 
-	rmqUser := strings.TrimSpace(values["RABBITMQ_DEFAULT_USER"])
-	if rmqUser == "" || strings.EqualFold(rmqUser, "guest") {
-		values["RABBITMQ_DEFAULT_USER"] = "sirius"
-	}
-
-	if shouldGenerate(values["RABBITMQ_DEFAULT_PASS"], opts.Force) {
-		s, err := randomHex(16)
-		if err != nil {
-			return nil, nil, err
-		}
-		values["RABBITMQ_DEFAULT_PASS"] = s
-		generated["RABBITMQ_DEFAULT_PASS"] = s
+	if err := ensureRabbitMQ(values, generated, opts); err != nil {
+		return nil, nil, err
 	}
 
 	if shouldGenerate(values["NEXTAUTH_SECRET"], opts.Force) {
@@ -117,14 +130,6 @@ func EnsureRequired(values map[string]string, opts Options) (map[string]string, 
 	_, pwRegenerated := generated["POSTGRES_PASSWORD"]
 	if dbURL == "" || pwRegenerated {
 		values["DATABASE_URL"] = BuildDatabaseURL(values)
-	}
-
-	// Rebuild RABBITMQ_URL when missing, still using legacy guest:guest, or when
-	// RABBITMQ_DEFAULT_PASS was just generated.
-	rmqURL := strings.TrimSpace(values["RABBITMQ_URL"])
-	_, rmqPwRegenerated := generated["RABBITMQ_DEFAULT_PASS"]
-	if rmqURL == "" || rmqPwRegenerated || isLegacyGuestRabbitMQURL(rmqURL) {
-		values["RABBITMQ_URL"] = BuildRabbitMQURL(values)
 	}
 
 	// Default UI SQLite path in persistent named volume (see docker-compose.yaml).
@@ -193,16 +198,61 @@ func BuildRabbitMQURL(values map[string]string) string {
 	return u.String()
 }
 
-func isLegacyGuestRabbitMQURL(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.User == nil {
-		return false
+// ensureRabbitMQ sets the login of the bundled broker and makes RABBITMQ_URL
+// match it. A RABBITMQ_URL that points to another broker is never changed.
+func ensureRabbitMQ(values, generated map[string]string, opts Options) error {
+	rawURL := strings.TrimSpace(values["RABBITMQ_URL"])
+	brokerURL, err := url.Parse(rawURL)
+	if err != nil {
+		brokerURL = nil
 	}
-	if !strings.EqualFold(u.User.Username(), "guest") {
-		return false
+	bundled := brokerURL != nil && strings.EqualFold(brokerURL.Hostname(), "sirius-rabbitmq")
+
+	user := strings.TrimSpace(values["RABBITMQ_DEFAULT_USER"])
+	if user == "" || strings.EqualFold(user, "guest") {
+		user = "sirius"
 	}
-	pw, hasPw := u.User.Password()
-	return !hasPw || strings.EqualFold(pw, "guest")
+
+	if !opts.Force && IsPlaceholder(values["RABBITMQ_DEFAULT_PASS"]) && bundled && brokerURL.User != nil {
+		// The installation already uses its own broker account. Keep it.
+		urlPass, _ := brokerURL.User.Password()
+		if urlUser := brokerURL.User.Username(); urlUser != "" &&
+			!strings.EqualFold(urlUser, "guest") && !IsPlaceholder(urlPass) {
+			user = urlUser
+			values["RABBITMQ_DEFAULT_PASS"] = urlPass
+		}
+	}
+	values["RABBITMQ_DEFAULT_USER"] = user
+
+	if shouldGenerate(values["RABBITMQ_DEFAULT_PASS"], opts.Force) {
+		s, err := randomHex(16)
+		if err != nil {
+			return err
+		}
+		values["RABBITMQ_DEFAULT_PASS"] = s
+		generated["RABBITMQ_DEFAULT_PASS"] = s
+	}
+
+	if rawURL == "" {
+		values["RABBITMQ_URL"] = BuildRabbitMQURL(values)
+		return nil
+	}
+	if !bundled {
+		return nil
+	}
+
+	// The broker removes guest and sets the password of the configured user, so
+	// a URL that uses either must follow. Other accounts are left alone. Host,
+	// port, virtual host and options of the URL stay as they are.
+	urlUser := brokerURL.User.Username()
+	if urlUser != "" && !strings.EqualFold(urlUser, "guest") && urlUser != user {
+		return nil
+	}
+	if urlPass, _ := brokerURL.User.Password(); urlUser != user || urlPass != values["RABBITMQ_DEFAULT_PASS"] {
+		brokerURL.User = url.UserPassword(user, values["RABBITMQ_DEFAULT_PASS"])
+		values["RABBITMQ_URL"] = brokerURL.String()
+	}
+	return nil
 }
 
 // AlignCORSOrigins ensures the origin of nextAuthURL (scheme://host) is present

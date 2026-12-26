@@ -244,7 +244,10 @@ export const HostForm: React.FC<HostFormProps> = ({
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.ip.trim()) {
+    // The address of a stored host cannot be edited and may be IPv6.
+    if (mode === "edit") {
+      // Nothing to validate.
+    } else if (!formData.ip.trim()) {
       newErrors.ip = "IP address is required";
     } else if (!IP_REGEX.test(formData.ip.trim())) {
       newErrors.ip = "Please enter a valid IPv4 address";

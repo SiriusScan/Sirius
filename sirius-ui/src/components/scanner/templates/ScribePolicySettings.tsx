@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { AlertCircle, ChevronDown, ChevronRight, SlidersHorizontal, X } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { Badge } from "~/components/lib/ui/badge";
 import { Button } from "~/components/lib/ui/button";
 import { Input } from "~/components/lib/ui/input";
@@ -10,12 +10,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/lib/ui/select";
+import { cn } from "~/components/lib/utils";
 import type { ScribeModule } from "~/utils/scribeModules";
 import {
+  buildPolicyArgsPayload,
   clearModulePolicyArgs,
   policyArgInputValue,
   policyArgValueError,
   policyModuleStatus,
+  reviewPolicyArgs,
   setPolicyArg,
   type PolicyArgDeclaration,
   type PolicyArgScalar,
@@ -23,8 +26,10 @@ import {
   type ScribePolicyArgs,
   unsupportedPolicyArgReason,
 } from "~/utils/scribePolicyArgs";
+import { EditorSection } from "./editor/EditorSection";
 
 const UNSET = "__unset__";
+const NO_MODULES: readonly string[] = [];
 
 const TEXT_PLACEHOLDER: Record<string, string> = {
   identifier: "Name or ID",
@@ -49,20 +54,30 @@ interface ScribePolicySettingsProps {
   enabledScripts: string[];
   args: ScribePolicyArgs;
   onChange: (args: ScribePolicyArgs) => void;
+  /** Modules the operator deselected; their settings are not saved. */
+  deselectedModules?: readonly string[];
+  /**
+   * Opens a module's settings and moves focus to them, or to the named setting;
+   * pass a new object each time.
+   */
+  focusModule?: { id: string; name?: string } | null;
 }
+
+/** With more modules than this, ones without saved settings start closed. */
+const MAX_OPEN_MODULES = 3;
 
 const STATUS_LABEL: Record<PolicyModuleStatus, string> = {
   selected: "Selected",
-  default: "Sirius default",
+  default: "Default",
   "not-admitted": "Not run by this selection",
   deselected: "Not selected",
 };
 
 const STATUS_CLASS: Record<PolicyModuleStatus, string> = {
-  selected: "bg-indigo-500/15 text-indigo-300",
+  selected: "bg-violet-500/15 text-violet-300",
   default: "bg-green-500/15 text-green-300",
   "not-admitted": "bg-yellow-500/15 text-yellow-300",
-  deselected: "bg-gray-700 text-gray-300",
+  deselected: "bg-gray-700/70 text-gray-300",
 };
 
 function describeDeclaration(declaration: PolicyArgDeclaration): string {
@@ -91,8 +106,10 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
   enabledScripts,
   args,
   onChange,
+  deselectedModules = NO_MODULES,
+  focusModule,
 }) => {
-  // Explicit open/closed choices; otherwise default modules without settings start closed.
+  // Explicit open/closed choices; the default is decided per row below.
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const catalog = useMemo(() => new Map(modules.map((m) => [m.id, m])), [modules]);
 
@@ -112,10 +129,40 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
     return ids.map((id) => ({
       id,
       module: catalog.get(id),
-      status: policyModuleStatus(enabledScripts, id, catalog.get(id)),
+      status: deselectedModules.includes(id)
+        ? "deselected"
+        : policyModuleStatus(enabledScripts, id, catalog.get(id)),
       values: args[id] ?? {},
     }));
-  }, [args, catalog, enabledScripts, modules]);
+  }, [args, catalog, deselectedModules, enabledScripts, modules]);
+
+  const errors = useMemo(
+    () =>
+      reviewPolicyArgs(
+        deselectedModules.reduce(
+          clearModulePolicyArgs,
+          buildPolicyArgsPayload(args, enabledScripts)
+        ),
+        enabledScripts,
+        catalog
+      ).errors,
+    [args, catalog, deselectedModules, enabledScripts]
+  );
+
+  useEffect(() => {
+    if (!focusModule) return;
+    setExpanded((prev) => ({ ...prev, [focusModule.id]: true }));
+    // Wait for the module to open: its fields are not rendered while closed.
+    const frame = requestAnimationFrame(() => {
+      const target =
+        (focusModule.name &&
+          document.getElementById(`scribe-policy-${focusModule.id}-${focusModule.name}`)) ||
+        document.getElementById(`scribe-settings-${focusModule.id}`);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusModule]);
 
   if (rows.length === 0) return null;
 
@@ -123,78 +170,93 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
     onChange(setPolicyArg(args, moduleId, name, value));
 
   return (
-    <div className="space-y-3 rounded-md border border-gray-700 bg-gray-800/30 p-4">
-      <div>
-        <h5 className="flex items-center gap-2 text-sm font-medium text-white">
-          <SlidersHorizontal className="h-4 w-4 text-gray-400" />
-          Scribe Module Settings
-        </h5>
-        <p className="text-xs text-gray-400">
-          Operator policy for modules in this profile, such as a policy name, the
-          scanning vantage or a minimum requirement. A setting applies only when its
-          module runs. Leave a setting unset to use the module&apos;s default.
-        </p>
-      </div>
-
+    <EditorSection
+      id="profile-module-settings"
+      icon={<SlidersHorizontal className="h-4 w-4 text-violet-400" />}
+      title="Module settings"
+      description="Policy for the Scribe modules in this profile, such as a policy name, the scanning vantage or a minimum requirement. Leave a setting unset to use the module's default."
+      aside={
+        errors.length > 0 ? (
+          <span className="rounded-full bg-red-500/15 px-2.5 py-0.5 text-xs font-medium text-red-300">
+            {errors.length} to fix
+          </span>
+        ) : (
+          <span className="text-xs text-gray-400">
+            {rows.length} {rows.length === 1 ? "module" : "modules"}
+          </span>
+        )
+      }
+      bodyClassName="space-y-3"
+    >
       {!catalogLoaded && (
-        <p className="flex items-center gap-2 rounded border border-yellow-600/40 bg-yellow-900/10 p-2 text-xs text-yellow-200">
-          <AlertCircle className="h-4 w-4" />
+        <Notice>
           The module catalog is unavailable, so saved settings are shown read-only and
           kept unchanged.
-        </p>
+        </Notice>
       )}
 
       {catalogLoaded && !policyArgsReported && (
-        <p className="flex items-center gap-2 rounded border border-yellow-600/40 bg-yellow-900/10 p-2 text-xs text-yellow-200">
-          <AlertCircle className="h-4 w-4" />
+        <Notice>
           This scanner does not report which module settings it accepts, so settings
           are read-only and saved values are kept unchanged. Update the engine to edit
           them.
-        </p>
+        </Notice>
       )}
 
-      <ul className="space-y-2">
+      <ul className="max-h-[32rem] divide-y divide-gray-800/80 overflow-y-auto rounded-md border border-gray-700/70 bg-gray-950/30">
         {rows.map(({ id, module, status, values }) => {
           const declarations = module?.policyArgs ?? [];
           const declared = new Set(declarations.map((d) => d.name));
           const undeclared = Object.keys(values).filter((name) => !declared.has(name));
           const setCount = Object.keys(values).length;
-          const open = expanded[id] ?? (status !== "default" || setCount > 0);
+          const errorCount = errors.filter((issue) => issue.moduleId === id).length;
+          const open =
+            expanded[id] ??
+            (setCount > 0 || (status !== "default" && rows.length <= MAX_OPEN_MODULES));
           // New values only for modules the scanner will run with this selection.
           const editable = !!module && (status === "selected" || status === "default");
+          const headerId = `scribe-settings-${id}`;
           return (
-            <li key={id} className="rounded border border-gray-700 bg-gray-900/40">
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+            <li key={id}>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-900/60 px-3 py-2">
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  id={headerId}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
                   onClick={() => setExpanded((prev) => ({ ...prev, [id]: !open }))}
                   aria-expanded={open}
                 >
-                  {open ? (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-gray-400" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" />
-                  )}
-                  <span className="truncate text-sm font-medium text-white">
-                    {module?.title ?? id}
-                  </span>
-                  <code className="text-xs text-gray-400">{id}</code>
-                  <Badge className={`text-xs ${STATUS_CLASS[status]}`}>
-                    {STATUS_LABEL[status]}
-                  </Badge>
-                  {setCount > 0 && (
-                    <Badge className="bg-gray-700 text-xs text-gray-300">
-                      {setCount} set
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 shrink-0 text-gray-500 transition-transform",
+                      !open && "-rotate-90"
+                    )}
+                  />
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-sm text-gray-100">{module?.title ?? id}</span>
+                    <code className="text-xs text-gray-400">{id}</code>
+                    <Badge className={cn("px-1.5 py-0 text-[10px]", STATUS_CLASS[status])}>
+                      {STATUS_LABEL[status]}
                     </Badge>
-                  )}
+                    {setCount > 0 && (
+                      <Badge className="bg-gray-700/70 px-1.5 py-0 text-[10px] text-gray-300">
+                        {setCount} set
+                      </Badge>
+                    )}
+                    {errorCount > 0 && (
+                      <Badge className="bg-red-500/15 px-1.5 py-0 text-[10px] text-red-300">
+                        {errorCount} to fix
+                      </Badge>
+                    )}
+                  </span>
                 </button>
                 {setCount > 0 && (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     onClick={() => onChange(clearModulePolicyArgs(args, id))}
-                    className="border-gray-600 hover:bg-gray-700"
+                    aria-label={`Clear settings of ${module?.title ?? id}`}
+                    className="h-7 px-2 text-xs text-gray-400 hover:bg-gray-800 hover:text-white"
                   >
                     Clear settings
                   </Button>
@@ -202,7 +264,7 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
               </div>
 
               {open && (
-                <div className="space-y-3 border-t border-gray-700 p-3">
+                <div role="group" aria-labelledby={headerId} className="space-y-3 px-3 py-3 sm:pl-9">
                   {status === "deselected" && (
                     <p className="text-xs text-gray-400">
                       This module is no longer selected, so these settings will not be
@@ -219,7 +281,8 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
                   {status === "selected" && !module && catalogLoaded && (
                     <p className="text-xs text-yellow-300">
                       This module is not in the current catalog. Its settings are kept
-                      unchanged and checked by the scanner when the module is available.
+                      unchanged, but the scanner will refuse to start a scan with them until
+                      the module is available. Clear the module from the profile to scan now.
                     </p>
                   )}
                   {module && declarations.length === 0 && (
@@ -258,9 +321,16 @@ export const ScribePolicySettings: React.FC<ScribePolicySettingsProps> = ({
           );
         })}
       </ul>
-    </div>
+    </EditorSection>
   );
 };
+
+const Notice: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p className="flex items-start gap-2 rounded-md border border-yellow-500/30 bg-yellow-500/5 px-3 py-2 text-sm text-yellow-200">
+    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
+    <span>{children}</span>
+  </p>
+);
 
 const SavedValueRow: React.FC<{
   name: string;
@@ -270,7 +340,7 @@ const SavedValueRow: React.FC<{
 }> = ({ name, value, note, onRemove }) => (
   <div className="flex flex-wrap items-start justify-between gap-2">
     <div className="min-w-0">
-      <code className="text-sm text-white">{name}</code>
+      <code className="text-[13px] text-gray-100">{name}</code>
       <span className="ml-2 font-mono text-xs text-gray-300">{JSON.stringify(value)}</span>
       <p className="text-xs text-yellow-300">{note}</p>
     </div>
@@ -337,7 +407,12 @@ const PolicyArgField: React.FC<{
           onChange(next === UNSET ? undefined : policyArgInputValue(declaration, next))
         }
       >
-        <SelectTrigger id={inputId} className={selectClass}>
+        <SelectTrigger
+          id={inputId}
+          className={selectClass}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${inputId}-error` : undefined}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -366,6 +441,7 @@ const PolicyArgField: React.FC<{
         onChange={(e) => onChange(policyArgInputValue(declaration, e.target.value))}
         className="h-9 border-gray-600 bg-gray-800/50 text-white placeholder:text-gray-500"
         aria-invalid={!!error}
+        aria-describedby={error ? `${inputId}-error` : undefined}
       />
     );
   }
@@ -373,7 +449,7 @@ const PolicyArgField: React.FC<{
   return (
     <div className="grid gap-1 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto] sm:items-center sm:gap-3">
       <label htmlFor={inputId} className="min-w-0">
-        <code className="text-sm text-white">{declaration.name}</code>
+        <code className="break-words text-[13px] text-gray-100">{declaration.name}</code>
         <span className="block text-xs text-gray-500">
           {describeDeclaration(declaration)}
         </span>
@@ -381,7 +457,7 @@ const PolicyArgField: React.FC<{
       <div className="min-w-0">
         {control}
         {error && (
-          <p className="mt-1 text-xs text-red-400">
+          <p id={`${inputId}-error`} className="mt-1 text-xs text-red-400">
             {error}
             {value !== undefined && ` (saved: ${JSON.stringify(value)})`}
           </p>
@@ -392,7 +468,10 @@ const PolicyArgField: React.FC<{
         size="sm"
         disabled={!editable || value === undefined}
         onClick={() => onChange(undefined)}
-        className="justify-self-start text-gray-300 hover:bg-gray-700"
+        className={cn(
+          "justify-self-start text-gray-300 hover:bg-gray-700",
+          value === undefined && "hidden sm:inline-flex"
+        )}
         aria-label={`Clear ${declaration.name}`}
       >
         <X className="h-3 w-3" />

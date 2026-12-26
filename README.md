@@ -30,7 +30,7 @@ On first run, `sirius-installer` creates `.env`, writes the internal service key
 
 All six long-running services start automatically once the one-shot `sirius-migrate` service applies core database schema migrations and exits. The installer is idempotent and safe to re-run.
 
-By default the installer leaves `IMAGE_TAG` unset, so Compose pulls **`latest`** from GHCR. To pin a release (for example `v1.0.0` in `.env`), only do so after that tag exists for **all six** container images; verify with `bash scripts/verify-ghcr-public-access.sh v1.0.0` from a shell that is not logged in to `ghcr.io`.
+By default the installer leaves `IMAGE_TAG` unset, so Compose pulls **`latest`** from GHCR. To pin a release (for example `v1.3.1` in `.env`), only do so after that tag exists for **all six** container images; verify with `bash scripts/verify-ghcr-public-access.sh v1.3.1` from a shell that is not logged in to `ghcr.io`. These Compose files need images of `v1.3.1` or newer.
 
 > **Requirements:** Docker Engine 20.10+ with Compose V2, 4 GB RAM, 10 GB disk. Works on Linux, macOS, and Windows (WSL2).
 
@@ -144,7 +144,7 @@ Full API docs: [REST API Reference](https://sirius.opensecurity.com/docs/api/res
 
 For production deployments:
 
-1. **Rotate secrets** -- run the installer with `--force` to regenerate all credentials and self-signed TLS certs
+1. **Rotate secrets** -- run the installer with `--force` to regenerate all credentials and self-signed TLS certs (the password of an existing UI login is not changed)
 2. **Use CA-signed gRPC TLS certificates** -- replace the auto-generated `./secrets/grpc-server.{crt,key}` via `GRPC_TLS_CERT_HOST_PATH` and `GRPC_TLS_KEY_HOST_PATH` (see [Agent gRPC TLS configuration](documentation/GRPC-TLS.md))
 3. **Restrict ports** -- infrastructure ports (`5432`, `6379`, `5672`, `15672`) bind to `127.0.0.1` by default (`SIRIUS_INFRA_BIND_ADDR`); expose only port 3000 (UI) through a firewall or reverse proxy
 4. **Use a reverse proxy** -- put nginx or Traefik in front with TLS and update `NEXTAUTH_URL` (the installer aligns `CORS_ALLOWED_ORIGINS` automatically)
@@ -152,6 +152,7 @@ For production deployments:
 
 ### Updating Sirius and Detection Modules
 
+- **From v1.2.10 or v1.3.0 to v1.3.1**: Follow the [v1.3.1 upgrade guide](./documentation/UPGRADE-v1.3.1.md). It keeps your data and moves RabbitMQ to its own login.
 - **Container images**: Run `docker compose pull && docker compose up -d` (or include `-f docker-compose.prod.yaml` for production deployments) to pull updated `:latest` images. Older installations must pull an updated image to gain the runtime module channel and embedded Scribe runtime.
 - **Detection modules at runtime**: Current `sirius-engine` images automatically fetch NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) at startup, periodically (every `1h` by default), and on demand via **Sync modules now** in the UI. The build-time `SIRIUS_NSE_COMMIT_SHA` pin serves as the image-baked fallback and offline baseline rather than the sole source of modules.
 - **Air-gapped installs**: Set `NSE_AUTO_UPDATE=false` and `AGENT_TEMPLATE_AUTO_SYNC=false` in `.env` to disable outbound module fetches. See [Module Update Channel & Scribe Runtime](./documentation/dev/architecture/README.module-channel.md) for all environment variables, security notes, and the operator runbook.
@@ -186,6 +187,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, coding standards
 - [System Architecture](./documentation/dev/architecture/README.architecture.md)
 - [CI/CD Guide](./documentation/dev/architecture/README.cicd.md)
 - [Operations & Troubleshooting](./documentation/OPERATIONS.md)
+- [Upgrading to v1.3.1](./documentation/UPGRADE-v1.3.1.md)
 
 ## License
 

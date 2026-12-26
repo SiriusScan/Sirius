@@ -84,7 +84,7 @@ void test("flags an out-of-range saved value without discarding it", () => {
 void test("default mail module stays collapsed until it has settings", () => {
   const closed = render({ enabledScripts: ["sirius:defaults"] });
   assert.match(closed, /Mail capabilities/);
-  assert.match(closed, /Sirius default/);
+  assert.match(closed, />Default</);
   assert.doesNotMatch(closed, /require_starttls/);
   const open = render({
     enabledScripts: ["sirius:defaults"],
@@ -123,6 +123,55 @@ void test("shows saved settings read-only when the catalog is unavailable", () =
   assert.match(html, /catalog is unavailable/);
   assert.match(html, /endpoint_port<\/code><span[^>]*>443/);
   assert.doesNotMatch(html, /<input/);
+});
+
+void test("reports how many settings need fixing, on the section and on the module", () => {
+  const html = render({
+    enabledScripts: ["scribe:tls-negotiation"],
+    args: { "tls-negotiation": { endpoint_port: 0, sni: "not a host" } },
+  });
+  assert.equal(html.match(/2 to fix/g)?.length, 2);
+  assert.match(html, /aria-invalid="true" aria-describedby="scribe-policy-tls-negotiation-endpoint_port-error"/);
+  assert.match(html, /id="scribe-policy-tls-negotiation-endpoint_port-error"/);
+  // Settings of a module that is not selected are not saved, so nothing to fix.
+  assert.doesNotMatch(
+    render({ args: { "tls-negotiation": { endpoint_port: 0 } } }),
+    /to fix/
+  );
+});
+
+void test("a deselected module is not checked or saved although defaults are on", () => {
+  const html = render({
+    enabledScripts: ["sirius:defaults"],
+    args: { "tls-negotiation": { endpoint_port: 0 } },
+    deselectedModules: ["tls-negotiation"],
+  });
+  assert.match(html, /no longer selected/);
+  assert.doesNotMatch(html, /to fix|will refuse/);
+});
+
+void test("a long module list starts closed except for modules with settings", () => {
+  const { modules: many } = parseScribeManifest(
+    JSON.stringify({
+      modules: Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [
+          `mod-${i}`,
+          { id: `mod-${i}`, title: `Module ${i}`, policy_args: { [`flag_${i}`]: { type: "boolean" } } },
+        ])
+      ),
+      admitted_policy_args: Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [`mod-${i}`, [`flag_${i}`]])
+      ),
+    })
+  );
+  const html = render({
+    modules: many,
+    enabledScripts: many.map((module) => `scribe:${module.id}`),
+    args: { "mod-3": { flag_3: false } },
+  });
+  assert.equal(html.match(/id="scribe-settings-mod-\d"[^>]*aria-expanded="false"/g)?.length, 7);
+  assert.match(html, /scribe-policy-mod-3-flag_3/);
+  assert.doesNotMatch(html, /scribe-policy-mod-4-flag_4/);
 });
 
 const tlsManifest = (extra: Record<string, unknown>) =>

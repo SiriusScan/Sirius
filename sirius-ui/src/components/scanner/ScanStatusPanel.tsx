@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { type ScanResult, type SubScan } from "~/types/scanTypes";
 import { describeNetworkInventory, projectNetworkInventory } from "~/utils/networkInventory";
+import { parseScribeCoverage } from "~/utils/scribeCoverage";
+import { ScanCoverage } from "./ScanCoverage";
 import { normalizeSeverity } from "~/utils/riskScoreCalculator";
 import { SEVERITY_COLORS, type SeverityLevel } from "~/utils/severityTheme";
 import type { StopStage } from "~/hooks/useStopScan";
@@ -178,6 +180,8 @@ interface ScanStatusProps {
   onRescan?: () => void;
   /** Whether a rescan is currently being initiated */
   isRescanLoading?: boolean;
+  /** Scribe check titles by id. The id is shown for any check without one. */
+  checkTitles?: ReadonlyMap<string, string>;
 }
 
 type ScanTargetLike =
@@ -209,6 +213,7 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
   stopStage = "idle",
   onRescan,
   isRescanLoading = false,
+  checkTitles,
 }) => {
   const [unconfirmedScanId, setUnconfirmedScanId] = useState<string | null>(null);
   const { id, start_time: startedAt, status } = results;
@@ -218,6 +223,8 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
     status === "failed" || results.sub_scans?.network?.status === "completed"
   );
   const inventoryDetails = showInventory ? describeNetworkInventory(inventory) : null;
+
+  const coverage = useMemo(() => parseScribeCoverage(results), [results]);
 
   useEffect(() => {
     if (status !== "pending") return;
@@ -440,6 +447,8 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
           )}
         </div>
       )}
+
+      {coverage && <ScanCoverage coverage={coverage} titles={checkTitles} />}
 
       {/* Modular sub-scan indicators */}
       {results?.sub_scans && Object.keys(results.sub_scans).length > 0 && (

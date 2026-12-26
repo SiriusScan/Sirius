@@ -108,7 +108,7 @@ export interface SubScanProgress {
 export interface SubScan {
   type: string;
   enabled: boolean;
-  status: "pending" | "dispatching" | "running" | "completed" | "failed";
+  status: "pending" | "dispatching" | "running" | "completed" | "failed" | "cancelled";
   progress: SubScanProgress;
   metadata?: Record<string, unknown>;
 }

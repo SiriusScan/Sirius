@@ -731,8 +731,9 @@ func DeleteHost(c *fiber.Ctx) error {
 
 // AddHostWithSourceRequest represents the request body for source-aware host addition
 type AddHostWithSourceRequest struct {
-	Host   sirius.Host       `json:"host"`
-	Source models.ScanSource `json:"source"`
+	Host     sirius.Host       `json:"host"`
+	Source   models.ScanSource `json:"source"`
+	Coverage json.RawMessage   `json:"coverage,omitempty"`
 }
 
 // EnhancedHostRequest represents the request body for enhanced host data with JSONB fields
@@ -742,6 +743,8 @@ type EnhancedHostRequest struct {
 	SoftwareInventory map[string]interface{} `json:"software_inventory,omitempty"`
 	SystemFingerprint map[string]interface{} `json:"system_fingerprint,omitempty"`
 	AgentMetadata     map[string]interface{} `json:"agent_metadata,omitempty"`
+	// Raw, so that coverage of a wrong type cannot fail the decoding of the report.
+	Coverage json.RawMessage `json:"coverage,omitempty"`
 }
 
 // The source-report DTOs carry open-ended JSON metadata. Keep numbers exact
@@ -762,8 +765,36 @@ func decodeReportNumbers(data []byte, report any) error {
 	return d.Decode(report)
 }
 
+func (r *EnhancedHostRequest) report() host.Report {
+	return host.Report{
+		Host:              r.Host,
+		Source:            r.Source,
+		SoftwareInventory: r.SoftwareInventory,
+		SystemFingerprint: r.SystemFingerprint,
+		AgentMetadata:     r.AgentMetadata,
+		Coverage:          r.Coverage,
+	}
+}
+
+// reportStored logs unusable coverage and drops the cached ranking of hosts
+// when the report resolved or reopened a finding.
+func reportStored(source string, result host.ReportResult, invalidate func() error) {
+	if result.Coverage.Status == "ignored" {
+		slog.Warn("Ignored report coverage", "source", source, "reason", result.Coverage.Reason)
+	}
+	if result.Resolved > 0 || result.Reopened > 0 {
+		if err := invalidate(); err != nil {
+			slog.Warn("Failed to invalidate the most vulnerable hosts cache", "error", err)
+		}
+	}
+}
+
 // AddHostWithSource handles the POST /host/with-source route
 func AddHostWithSource(c *fiber.Ctx) error {
+	return addHostWithSource(c, host.AddReportWithResult)
+}
+
+func addHostWithSource(c *fiber.Ctx, save func(host.Report) (host.ReportResult, error)) error {
 	var request EnhancedHostRequest
 	if err := c.BodyParser(&request); err != nil {
 		// Older clients can send optional inventory in an unsupported shape.
@@ -775,7 +806,7 @@ func AddHostWithSource(c *fiber.Ctx) error {
 				"error": "Error parsing request body: " + err.Error(),
 			})
 		}
-		request = EnhancedHostRequest{Host: basic.Host, Source: basic.Source}
+		request = EnhancedHostRequest{Host: basic.Host, Source: basic.Source, Coverage: basic.Coverage}
 	}
 	hasEnhancedData := len(request.SoftwareInventory) > 0 ||
 		len(request.SystemFingerprint) > 0 || len(request.AgentMetadata) > 0
@@ -788,13 +819,7 @@ func AddHostWithSource(c *fiber.Ctx) error {
 	}
 
 	// Validate report structure before external enrichment or persistence.
-	if err := host.ValidateReport(host.Report{
-		Host:              request.Host,
-		Source:            request.Source,
-		SoftwareInventory: request.SoftwareInventory,
-		SystemFingerprint: request.SystemFingerprint,
-		AgentMetadata:     request.AgentMetadata,
-	}); err != nil {
+	if err := host.ValidateReport(request.report()); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": err.Error(),
 		})
@@ -809,10 +834,7 @@ func AddHostWithSource(c *fiber.Ctx) error {
 
 	// Use enhanced source-aware function if we have enhanced data
 	if hasEnhancedData {
-		err := host.AddHostWithSourceAndJSONB(request.Host, request.Source,
-			request.SoftwareInventory,
-			request.SystemFingerprint,
-			request.AgentMetadata)
+		result, err := save(request.report())
 		if err != nil {
 			if errors.Is(err, host.ErrInvalidReport) {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -824,6 +846,7 @@ func AddHostWithSource(c *fiber.Ctx) error {
 			})
 		}
 
+		reportStored(request.Source.Name, result, host.InvalidateMostVulnerableHostsCache)
 		return c.JSON(fiber.Map{
 			"message":                "Host added successfully with enhanced SBOM data",
 			"source":                 request.Source.Name,
@@ -832,10 +855,11 @@ func AddHostWithSource(c *fiber.Ctx) error {
 			"software_inventory":     len(request.SoftwareInventory) > 0,
 			"system_fingerprint":     len(request.SystemFingerprint) > 0,
 			"agent_metadata":         len(request.AgentMetadata) > 0,
+			"coverage":               result.Coverage,
 		})
 	} else {
 		// Use standard source-aware function
-		err := host.AddHostWithSource(request.Host, request.Source)
+		result, err := save(request.report())
 		if err != nil {
 			if errors.Is(err, host.ErrInvalidReport) {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -847,10 +871,12 @@ func AddHostWithSource(c *fiber.Ctx) error {
 			})
 		}
 
+		reportStored(request.Source.Name, result, host.InvalidateMostVulnerableHostsCache)
 		return c.JSON(fiber.Map{
-			"message": "Host added successfully with source attribution",
-			"source":  request.Source.Name,
-			"host_ip": request.Host.IP,
+			"message":  "Host added successfully with source attribution",
+			"source":   request.Source.Name,
+			"host_ip":  request.Host.IP,
+			"coverage": result.Coverage,
 		})
 	}
 }
@@ -934,6 +960,23 @@ func GetVulnerabilitySources(c *fiber.Ctx) error {
 		"vulnerability_id": vulnID,
 		"sources":          sources,
 		"total_sources":    len(sources),
+	})
+}
+
+// GetVulnerabilityHosts handles the GET /vulnerability/{id}/hosts route
+func GetVulnerabilityHosts(c *fiber.Ctx) error {
+	vulnID := c.Params("id")
+
+	hosts, err := host.GetVulnerabilityHosts(vulnID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Error retrieving vulnerability hosts: " + err.Error(),
+		})
+	}
+
+	return c.JSON(fiber.Map{
+		"vulnerability_id": vulnID,
+		"hosts":            hosts,
 	})
 }
 

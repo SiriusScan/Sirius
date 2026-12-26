@@ -56,6 +56,10 @@ routes:
   class: public
   note: "Legacy Community product surface outside /api/v1; scheduled for future versioned migration."
 - method: GET
+  path: /vulnerability/:id/hosts
+  class: public
+  note: "Legacy Community product surface outside /api/v1; scheduled for future versioned migration."
+- method: GET
   path: /health
   class: public
   note: "Unauthenticated liveness probe (exact GET /health only)."

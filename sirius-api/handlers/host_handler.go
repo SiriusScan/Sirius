@@ -382,7 +382,7 @@ func AddHost(c *fiber.Ctx) error {
 
 	// Route to source-aware function if source detected, otherwise use legacy function
 	if source.Name != "unknown" {
-		err := host.AddHostWithSource(newHost, source)
+		result, err := host.AddReportWithResult(host.Report{Host: newHost, Source: source})
 		if err != nil {
 			if errors.Is(err, host.ErrInvalidReport) {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -394,6 +394,7 @@ func AddHost(c *fiber.Ctx) error {
 			})
 		}
 
+		reportStored(source.Name, result, host.InvalidateMostVulnerableHostsCache)
 		// Enhanced response with optional source information
 		response := fiber.Map{
 			"message": "Host added successfully with source attribution",
@@ -677,7 +678,7 @@ func UpdateHost(c *fiber.Ctx) error {
 		})
 	}
 
-	err = host.AddHostWithSource(hostUpdate, source)
+	result, err := host.AddReportWithResult(host.Report{Host: hostUpdate, Source: source})
 	if err != nil {
 		if errors.Is(err, host.ErrInvalidReport) {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -689,6 +690,7 @@ func UpdateHost(c *fiber.Ctx) error {
 		})
 	}
 
+	reportStored(source.Name, result, host.InvalidateMostVulnerableHostsCache)
 	return c.JSON(fiber.Map{
 		"message": "Host updated successfully",
 		"host_ip": hostIP,

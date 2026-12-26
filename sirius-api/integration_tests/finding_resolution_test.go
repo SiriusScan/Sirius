@@ -90,7 +90,7 @@ func TestFindingResolutionRoutes(t *testing.T) {
 		at := func(d time.Duration) string { return start.Add(d).Format(time.RFC3339Nano) }
 		body := fmt.Sprintf(`{"host":{"ip":"192.0.2.77","vulnerabilities":[%s]},"source":{"name":"test"}%s,
 			"coverage":{"version":1,"started_at":%q,"completed_at":%q,"sent_at":%q,"clean_checks":[%s]}}`,
-			finding, extra, at(0), at(time.Second), at(2*time.Second), clean)
+			finding, extra, at(0), at(time.Second), time.Now().UTC().Format(time.RFC3339Nano), clean)
 		var stored struct {
 			Coverage host.CoverageResult `json:"coverage"`
 		}

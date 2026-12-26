@@ -40,8 +40,10 @@ test("keeps the newest observation and independent status for each source", () =
       service_info: "https",
     }),
     row({ source: "agent-fixture", status: "active", confidence: 0 }),
-    row({ confidence: 1, port: 80 }),
-    row({ source_version: "undated", last_seen: zeroTime }),
+    // Among copies with the same status the latest wins. Conflicting copies
+    // have a separate regression test below: an active observation wins.
+    row({ status: "resolved", confidence: 1, port: 80 }),
+    row({ status: "resolved", source_version: "undated", last_seen: zeroTime }),
     row({ VID: "FIXTURE-2" }),
   ];
   const findings = normalizeHostFindings(input, "192.0.2.1");

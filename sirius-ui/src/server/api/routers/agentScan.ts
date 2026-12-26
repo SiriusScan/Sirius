@@ -6,12 +6,8 @@ import {
   recordAgentDispatch,
   recordAgentDispatchTerminal,
 } from "./agent-scan-dispatch";
-import { handleSendMsg, waitForResponse } from "./queue";
+import { requestAgent } from "~/server/agentRpc";
 import { valkey } from "~/server/valkey";
-
-// Queue constants (shared with terminal.ts)
-const AGENT_COMMAND_QUEUE = "agent_commands";
-const AGENT_RESPONSE_QUEUE = "agent_response";
 
 // ValKey key prefixes
 const AGENT_SCAN_KEY_PREFIX = "agent_scan:";
@@ -61,18 +57,14 @@ async function getConnectedAgents(): Promise<string[]> {
     // Fallback: use RabbitMQ only when ValKey state is missing.
     if (shouldFallbackToRabbitMq) {
       console.log("[AgentScan] ValKey connected_agents not found, falling back to RabbitMQ");
-      const message = JSON.stringify({
+      const agents = await requestAgent({
         action: "list_agents",
         userId: "system",
         timestamp: new Date().toISOString(),
       });
 
-      await handleSendMsg(AGENT_COMMAND_QUEUE, message);
-      const response = await waitForResponse(AGENT_RESPONSE_QUEUE);
-
-      const agents = JSON.parse(response);
       if (!Array.isArray(agents)) {
-        console.error("[AgentScan] Invalid agent list response format:", response);
+        console.error("[AgentScan] Invalid agent list response format");
         return [];
       }
       return agents as string[];
@@ -107,7 +99,7 @@ async function dispatchToAgent(
       command += ` --templates=${templateFilter.join(",")}`;
     }
 
-    const message = JSON.stringify({
+    const message = {
       command,
       userId: "system",
       timestamp: new Date().toISOString(),
@@ -115,17 +107,13 @@ async function dispatchToAgent(
         type: "agent",
         id: agentId,
       },
-    });
+    };
 
     console.log(
       `[AgentScan] Dispatching to agent ${agentId}: ${command}`
     );
 
-    await handleSendMsg(AGENT_COMMAND_QUEUE, message);
-
-    // Wait for acknowledgement
-    const response = await waitForResponse(AGENT_RESPONSE_QUEUE);
-    const responseObj = JSON.parse(response);
+    const responseObj = await requestAgent<{ error?: string }>(message);
 
     if (responseObj.error) {
       return { success: false, error: responseObj.error };

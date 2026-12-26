@@ -1,7 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { TRPCError } from "@trpc/server";
-import { handleSendMsg, QueueResponseTimeoutError, waitForResponse } from "./queue";
+import {
+  AgentRequestError,
+  requestAgent,
+  requestPrivateReply,
+} from "~/server/agentRpc";
+import { deleteQueue, QUEUE_OPTIONS } from "./queue";
 import { valkey } from "~/server/valkey";
 
 // Define target types
@@ -10,9 +16,10 @@ type TargetType = z.infer<typeof TargetType>;
 
 // Define queue names
 const ENGINE_COMMAND_QUEUE = "terminal";
-const ENGINE_RESPONSE_QUEUE = "terminal_response";
-const AGENT_COMMAND_QUEUE = "agent_commands";
-const AGENT_RESPONSE_QUEUE = "agent_response";
+const ENGINE_REPLY_TIMEOUT_MS = 30_000;
+// app-terminal declares the reply queue again before it replies, so a reply to
+// an abandoned request leaves a queue behind. Delete it again at these times.
+const LATE_REPLY_CLEANUP_MS = [60_000, 10 * 60_000, 60 * 60_000];
 
 // ── Command History persistence (Valkey) ──────────────────────────────────────
 const HISTORY_KEY_PREFIX = "terminal:history:";
@@ -49,32 +56,79 @@ const CommandHistoryEntrySchema = z.object({
     .optional(),
 });
 
-interface CommandMessage {
-  command: string;
-  userId: string;
-  timestamp: string;
-  target?: {
-    type: TargetType;
-    id?: string;
-  };
-  responseQueue?: string;
+async function runEngineCommand(
+  command: string,
+  userId: string
+): Promise<string> {
+  const replyQueue = `terminal_response.${randomUUID()}`;
+  try {
+    return await requestPrivateReply({
+      requestQueue: ENGINE_COMMAND_QUEUE,
+      message: JSON.stringify({
+        command,
+        userId,
+        timestamp: new Date().toISOString(),
+        responseQueue: replyQueue,
+      }),
+      replyQueue,
+      // app-terminal declares the queue with these options too; any
+      // difference would make its declaration, and so its reply, fail.
+      replyQueueOptions: QUEUE_OPTIONS,
+      timeoutMs: ENGINE_REPLY_TIMEOUT_MS,
+      readReply: (body) => ({ value: body }),
+    });
+  } catch (error) {
+    for (const delay of LATE_REPLY_CLEANUP_MS) {
+      setTimeout(() => {
+        deleteQueue(replyQueue).catch(() =>
+          console.warn("[Terminal] Could not delete a late reply queue")
+        );
+      }, delay).unref();
+    }
+    throw error;
+  }
+}
+
+/** The agent server's acknowledgement; older servers do not send commandId. */
+interface AgentCommandAck {
+  success?: boolean;
+  error?: string;
+  commandId?: string;
+}
+
+/** Sends a command to an agent and returns the ID its output is stored under. */
+async function sendAgentCommand(
+  command: string,
+  userId: string,
+  agentId: string
+): Promise<string> {
+  const timestamp = new Date().toISOString();
+  const ack = await requestAgent<AgentCommandAck | null>({
+    command,
+    userId,
+    timestamp,
+    target: { type: "agent", id: agentId },
+  });
+  if (!ack?.success || ack.error) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: ack?.error
+        ? `The command was not run: ${ack.error}`
+        : "The agent server refused the command",
+    });
+  }
+  return ack.commandId ?? `${agentId}:${timestamp}`;
 }
 
 const POLL_INTERVAL = 500; // ms
 const POLL_TIMEOUT = 30000; // ms
 
-async function pollCommandResponse(commandId: string): Promise<string | null> {
+async function pollCommandResponse(
+  agentId: string,
+  commandId: string
+): Promise<string | null> {
   const startTime = Date.now();
-  // Key format should match command.CommandResponse.GenerateKey()
-  // which is typically "cmd:response:{agent_id}:{command_id}"
-  // The commandId here IS the agentId:timestamp string.
-  const parts = commandId.split(":");
-  if (parts.length < 2) {
-    // Basic check for agentId:timestamp format
-    console.error("[Terminal] Invalid command ID for response polling");
-    return null;
-  }
-  const agentId = parts[0];
+  // Key format of CommandResponse.GenerateKey() in app-agent
   const valkeyKey = `cmd:response:${agentId}:${commandId}`;
 
   let storeReadFailed = false;
@@ -112,104 +166,64 @@ export const terminalRouter = createTRPCRouter({
           return { success: false, output: "Empty command" };
         }
 
-        const timestamp = new Date().toISOString();
-        let queueName: string;
-        let responseQueue: string;
-        let message: CommandMessage;
-
         if (input.target.type === "engine") {
-          queueName = ENGINE_COMMAND_QUEUE;
-          responseQueue = ENGINE_RESPONSE_QUEUE;
-          message = {
-            command: input.command,
-            userId: ctx.session.user.id,
-            timestamp,
-            responseQueue,
-          };
-        } else {
-          // Agent command
-          queueName = AGENT_COMMAND_QUEUE;
-          responseQueue = AGENT_RESPONSE_QUEUE; // Expect initial ack here
-          message = {
-            command: input.command,
-            userId: ctx.session.user.id,
-            timestamp,
-            target: input.target,
-            // Agent service determines final response delivery (Valkey)
-          };
+          const output = await runEngineCommand(
+            input.command,
+            ctx.session.user.id
+          );
+          return { success: true, output };
         }
 
-        await handleSendMsg(queueName, JSON.stringify(message));
-
-        const response = await waitForResponse(responseQueue);
-        if (!response) {
+        const agentId = input.target.id;
+        if (!agentId) {
           throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "Command acknowledgement timed out",
+            code: "BAD_REQUEST",
+            message: "Select an agent, then run the command again",
           });
         }
 
-        if (input.target.type === "engine") {
-          return { success: true, output: response };
-        }
-
-        // Agent command: Parse acknowledgement and poll Valkey
-        const responseObj = JSON.parse(response);
-        if (responseObj.error) {
+        const commandId = await sendAgentCommand(
+          input.command,
+          ctx.session.user.id,
+          agentId
+        );
+        const output = await pollCommandResponse(agentId, commandId);
+        if (!output) {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
-            message: "Command rejected",
+            message: "Command response polling timed out",
           });
         }
+        // Assume output in Valkey is the final, plain text response
+        // Parse the JSON response string from Valkey
+        try {
+          const parsedResponse = JSON.parse(output);
 
-        // Acknowledegement received, now poll Valkey for actual output
-        if (input.target.id) {
-          // Construct the command ID used by the backend (agentId:timestamp)
-          const commandIdForPolling = `${input.target.id}:${timestamp}`;
-          const output = await pollCommandResponse(commandIdForPolling);
-          if (!output) {
-            throw new TRPCError({
-              code: "INTERNAL_SERVER_ERROR",
-              message: "Command response polling timed out",
-            });
+          // Check the status and extract relevant field
+          if (parsedResponse.status === "completed") {
+            return { success: true, output: parsedResponse.output ?? "" };
+          } else if (parsedResponse.status === "failed") {
+            // Return the error message as output for the terminal to display
+            return {
+              success: false, // Indicate failure
+              output:
+                parsedResponse.error ?? "Command failed with unknown error",
+            };
+          } else {
+            // Handle other statuses (e.g., pending, running) if needed,
+            // or treat as unexpected.
+            console.warn("[Terminal] Received unexpected command status");
+            return {
+              success: false,
+              output: `Command status: ${parsedResponse.status}`,
+            };
           }
-          // Assume output in Valkey is the final, plain text response
-          // Parse the JSON response string from Valkey
-          try {
-            const parsedResponse = JSON.parse(output);
-
-            // Check the status and extract relevant field
-            if (parsedResponse.status === "completed") {
-              return { success: true, output: parsedResponse.output ?? "" };
-            } else if (parsedResponse.status === "failed") {
-              // Return the error message as output for the terminal to display
-              return {
-                success: false, // Indicate failure
-                output:
-                  parsedResponse.error ?? "Command failed with unknown error",
-              };
-            } else {
-              // Handle other statuses (e.g., pending, running) if needed,
-              // or treat as unexpected.
-              console.warn("[Terminal] Received unexpected command status");
-              return {
-                success: false,
-                output: `Command status: ${parsedResponse.status}`,
-              };
-            }
-          } catch {
-            console.error("[Terminal] Failed to parse command response from storage");
-            throw new TRPCError({
-              code: "INTERNAL_SERVER_ERROR",
-              message: "Failed to parse command response from storage",
-            });
-          }
-        } else {
-          // Should not happen if target is agent, but handle defensively
-          return {
-            success: true,
-            output: "Command acknowledged, but no agent ID for polling.",
-          };
+        } catch {
+          console.error("[Terminal] Failed to parse command response from storage");
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Failed to parse command response from storage",
+          });
         }
       } catch (error) {
         console.error("[Terminal] Failed to execute command", {
@@ -218,7 +232,7 @@ export const terminalRouter = createTRPCRouter({
         if (error instanceof TRPCError) throw error;
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message: error instanceof QueueResponseTimeoutError
+          message: error instanceof AgentRequestError && error.kind === "timeout"
             ? "Command timed out"
             : "Failed to execute command",
         });

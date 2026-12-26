@@ -4,7 +4,6 @@ import { z } from "zod";
 // and own the scan state and reply route.
 export const QueueNameSchema = z.enum([
   "terminal",
-  "terminal_response",
   "engine.commands",
   "admin_commands",
 ]);

@@ -1,14 +1,23 @@
 import { readAgentList } from "../shared/agentList";
-import { requestAgent } from "~/server/agentRpc";
 import { z } from "zod";
 import {
   createTRPCRouter,
   protectedProcedure,
 } from "~/server/api/trpc";
 import { TRPCError } from "@trpc/server";
-import { handleSendMsg, waitForResponse } from "./queue";
+import { requestAgent } from "~/server/agentRpc";
 import { apiClient as httpClient } from "~/server/api/shared/apiClient";
 import { valkey } from "~/server/valkey";
+
+// The browser gives up on agent.* requests after 30 s.
+const AGENT_QUERY_TIMEOUT_MS = 25_000;
+
+// The agent server's answer to anything but list_agents
+interface AgentCommandReply {
+  success?: boolean;
+  message?: string;
+  error?: string;
+}
 
 // Agent with host information
 export type AgentWithHost = {
@@ -158,23 +167,20 @@ export const agentRouter = createTRPCRouter({
   // Get all templates from the agent
   getTemplates: protectedProcedure.query(async ({ ctx }) => {
     try {
-      const message = JSON.stringify({
-        action: "list_templates",
-        userId: ctx.session.user.id,
-        timestamp: new Date().toISOString(),
-      });
-
-      await handleSendMsg("agent_commands", message);
-      const response = await waitForResponse("agent_response");
+      const commandResponse = await requestAgent<AgentCommandReply | null>(
+        {
+          action: "list_templates",
+          userId: ctx.session.user.id,
+          timestamp: new Date().toISOString(),
+        },
+        { timeoutMs: AGENT_QUERY_TIMEOUT_MS }
+      );
 
       try {
-        // First parse the CommandResponse wrapper
-        const commandResponse = JSON.parse(response);
-
-        if (!commandResponse.success) {
+        if (!commandResponse?.success) {
           console.error(
             "[Agent] List templates command failed:",
-            commandResponse.error
+            commandResponse?.error
           );
           return [];
         }
@@ -198,25 +204,22 @@ export const agentRouter = createTRPCRouter({
   // Discover templates from all sources
   discoverTemplates: protectedProcedure.query(async ({ ctx }) => {
     try {
-      const message = JSON.stringify({
-        action: "discover_templates",
-        userId: ctx.session.user.id,
-        timestamp: new Date().toISOString(),
-      });
-
-      await handleSendMsg("agent_commands", message);
-      const response = await waitForResponse("agent_response");
+      const commandResponse = await requestAgent<AgentCommandReply | null>(
+        {
+          action: "discover_templates",
+          userId: ctx.session.user.id,
+          timestamp: new Date().toISOString(),
+        },
+        { timeoutMs: AGENT_QUERY_TIMEOUT_MS }
+      );
 
       try {
-        // First parse the CommandResponse wrapper
-        const commandResponse = JSON.parse(response);
-
-        if (!commandResponse.success) {
+        if (!commandResponse?.success) {
           console.error(
             "[Agent] Discovery command failed:",
-            commandResponse.error
+            commandResponse?.error
           );
-          throw new Error(commandResponse.error || "Discovery command failed");
+          throw new Error(commandResponse?.error || "Discovery command failed");
         }
 
         // Parse the actual discovery result from the message field

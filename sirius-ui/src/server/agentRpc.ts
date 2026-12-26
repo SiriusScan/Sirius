@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { createTimeoutMonitor } from "./api/shared/queueTimeouts";
 import amqp, { type Channel, type Connection, type Options } from "amqplib";
 import { QUEUE_OPTIONS, RABBITMQ_URL } from "~/server/api/routers/queue";
 
 const AGENT_COMMAND_QUEUE = "agent_commands";
+const repeatedTimeout = createTimeoutMonitor();
 const AGENT_REPLY_TIMEOUT_MS = 35_000;
 // A request nobody took must not run after the user was told it failed.
 const REQUEST_EXPIRATION_MS = 20_000;
@@ -46,13 +48,19 @@ export async function requestPrivateReply<T>(
       const onLost = () => reject(unavailable());
 
       timer = setTimeout(
-        () =>
+        () => {
+          if (repeatedTimeout(request.requestQueue)) {
+            console.error("[Queue] Repeated QueueResponseTimeoutError", {
+              queue: request.requestQueue, threshold: 3, windowMs: 60000,
+            });
+          }
           reject(
             new AgentRequestError(
               "timeout",
               "No reply arrived in time. The command may still be running."
             )
-          ),
+          );
+        },
         request.timeoutMs
       );
 

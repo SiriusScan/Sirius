@@ -469,7 +469,7 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
                   {config.label}
                 </span>
                 {(() => {
-                  const scanDone = results?.status === "cancelled" || results?.status === "completed";
+                  const scanDone = status === "cancelled" || status === "completed" || status === "failed";
                   const subActive = subScan.status === "running" || subScan.status === "dispatching";
                   if (subScan.status === "completed") {
                     return <CheckCircle2 className="h-3 w-3 text-emerald-400" />;
@@ -480,7 +480,7 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
                   if (subActive && !scanDone) {
                     return <Loader2 className={`h-3 w-3 animate-spin ${config.text}`} />;
                   }
-                  if (subActive && scanDone) {
+                  if (subScan.status === "cancelled" || (subActive && scanDone)) {
                     // Sub-scan was still running when the scan was stopped
                     return <AlertCircle className="h-3 w-3 text-orange-400" />;
                   }

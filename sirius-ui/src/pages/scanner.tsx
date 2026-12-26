@@ -93,6 +93,7 @@ const ScannerContent: React.FC = () => {
     error,
     unconfirmedScanId,
     stopError,
+    stopWarning,
     handleScanStatusChange,
   } = scanOrchestration;
 
@@ -301,6 +302,12 @@ const ScannerContent: React.FC = () => {
             {error && unconfirmedScanId !== scanResults.scanResult?.id && (
               <p role="alert" className="rounded-lg bg-red-900/30 px-4 py-3 text-sm text-red-200">
                 {error}
+              </p>
+            )}
+
+            {stopWarning && (
+              <p role="alert" className="rounded-lg bg-red-900/30 px-4 py-3 text-sm text-red-200">
+                {stopWarning}
               </p>
             )}
 

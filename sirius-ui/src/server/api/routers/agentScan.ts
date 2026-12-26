@@ -1,27 +1,16 @@
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
-import { TRPCError } from "@trpc/server";
-import { currentScanStore } from "~/server/currentScan";
-import {
-  recordAgentDispatch,
-  recordAgentDispatchTerminal,
-} from "./agent-scan-dispatch";
+import { capabilityProcedure, createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { requestAgent } from "~/server/agentRpc";
+import { agentScanStore, currentScanStore } from "~/server/currentScan";
 import { valkey } from "~/server/valkey";
+import { startAgentScan } from "./agent-scan-dispatch";
+import { handleSendMsg } from "./queue";
 
-// ValKey key prefixes
-const AGENT_SCAN_KEY_PREFIX = "agent_scan:";
-
-interface AgentScanDispatchResult {
-  scanId: string;
-  dispatchedAgents: string[];
-  failedAgents: { id: string; error: string }[];
-  totalDispatched: number;
-}
+const LIST_AGENTS_TIMEOUT_MS = 10_000;
 
 interface AgentScanStatusResult {
   scanId: string;
-  status: "pending" | "running" | "completed" | "partial" | "failed";
+  status: "running" | "completed" | "failed" | "cancelled";
   totalAgents: number;
   completedAgents: number;
   failedAgents: number;
@@ -32,282 +21,62 @@ interface AgentScanStatusResult {
     vulnerabilitiesFound: number;
     error?: string;
   }[];
+  message?: string;
 }
 
-/**
- * Fetches the list of connected agents from ValKey (set by the Go agent server).
- * Falls back to RabbitMQ if ValKey key is not available.
- * Returns an array of agent ID strings.
- */
+function agentIds(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new Error("Invalid list of connected agents");
+  return value.filter((id): id is string => typeof id === "string" && id !== "");
+}
+
+/** Reads the list the agent server keeps in Valkey. It expires, so the server is asked when it is missing. */
 async function getConnectedAgents(): Promise<string[]> {
-  try {
-    let shouldFallbackToRabbitMq = true;
-
-    // Primary: read from ValKey (avoids shared RabbitMQ queue race conditions)
-    const valkeyResult = await valkey.get("connected_agents");
-    if (valkeyResult !== null) {
-      const agents = JSON.parse(valkeyResult);
-      if (Array.isArray(agents)) {
-        shouldFallbackToRabbitMq = false;
-        console.log(`[AgentScan] Got ${agents.length} connected agents from ValKey`);
-        return agents as string[];
-      }
-    }
-
-    // Fallback: use RabbitMQ only when ValKey state is missing.
-    if (shouldFallbackToRabbitMq) {
-      console.log("[AgentScan] ValKey connected_agents not found, falling back to RabbitMQ");
-      const agents = await requestAgent({
-        action: "list_agents",
-        userId: "system",
-        timestamp: new Date().toISOString(),
-      });
-
-      if (!Array.isArray(agents)) {
-        console.error("[AgentScan] Invalid agent list response format");
-        return [];
-      }
-      return agents as string[];
-    }
-
-    return [];
-  } catch (error) {
-    console.error("[AgentScan] Failed to list agents:", error);
-    return [];
-  }
-}
-
-/**
- * Dispatches a scan command to a single agent via the agent_commands queue.
- */
-async function dispatchToAgent(
-  agentId: string,
-  scanId: string,
-  mode: string,
-  concurrency: number,
-  timeout: number,
-  templateFilter?: string[]
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    // Build the command string based on mode
-    let command = "internal:template-scan --all";
-    command += ` --scan-id=${scanId}`;
-    command += ` --workers=${concurrency}`;
-    command += ` --timeout=${timeout}`;
-
-    if (templateFilter && templateFilter.length > 0) {
-      command += ` --templates=${templateFilter.join(",")}`;
-    }
-
-    const message = {
-      command,
-      userId: "system",
-      timestamp: new Date().toISOString(),
-      target: {
-        type: "agent",
-        id: agentId,
-      },
-    };
-
-    console.log(
-      `[AgentScan] Dispatching to agent ${agentId}: ${command}`
-    );
-
-    const responseObj = await requestAgent<{ error?: string }>(message);
-
-    if (responseObj.error) {
-      return { success: false, error: responseObj.error };
-    }
-
-    return { success: true };
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown dispatch error";
-    console.error(
-      `[AgentScan] Failed to dispatch to agent ${agentId}:`,
-      error
-    );
-    return { success: false, error: message };
-  }
+  const stored = await valkey.get("connected_agents");
+  if (stored !== null) return agentIds(JSON.parse(stored));
+  return agentIds(await requestAgent(
+    { action: "list_agents", userId: "system", timestamp: new Date().toISOString() },
+    { timeoutMs: LIST_AGENTS_TIMEOUT_MS },
+  ));
 }
 
 export const agentScanRouter = createTRPCRouter({
   /**
-   * Dispatch agent scans to one or more connected agents.
-   * This is called alongside network scan dispatch when a profile has agent_scan enabled.
+   * Starts an agent-only or combined scan. Answers once the scan is stored and
+   * the network request is published; agents are asked in the background and
+   * their status shows up in currentScan.
    */
-  dispatchAgentScan: protectedProcedure
+  startAgentScan: capabilityProcedure("api.scan_control")
     .input(
       z.object({
-        scanId: z.string(),
-        agentIds: z.array(z.string()), // empty = all connected agents
+        scanId: z.string().regex(/^scan-\d{1,20}-[a-z0-9]{1,9}$/),
+        agentIds: z.array(z.string().min(1)), // empty = all connected agents
         mode: z.enum(["comprehensive", "templates-only", "scripts-only"]),
-        timeout: z.number().default(300),
-        concurrency: z.number().default(5),
-        templateFilter: z.array(z.string()).optional(),
+        timeout: z.number().int().positive().default(300),
+        concurrency: z.number().int().positive().default(5),
+        // These become one argument of the agent command.
+        templateFilter: z.array(z.string().regex(/^[^\s,]+$/)).optional(),
+        targets: z.array(z.object({
+          value: z.string().trim().min(1),
+          type: z.enum(["single_ip", "ip_range", "cidr", "dns_name", "dns_wildcard"]),
+        })),
+        networkScan: z.boolean(),
+        templateId: z.string().regex(/^[A-Za-z0-9._:-]{0,128}$/),
+        priority: z.number().int().min(1).max(5),
+      }).refine((input) => !input.networkScan || input.targets.length > 0, {
+        message: "A network scan needs at least one target",
+        path: ["targets"],
       })
     )
-    .mutation(async ({ input }): Promise<AgentScanDispatchResult> => {
-      try {
-        console.log(
-          `[AgentScan] Dispatching agent scan for scanId: ${input.scanId}`
-        );
-
-        // Determine which agents to target
-        let targetAgents = input.agentIds;
-
-        if (targetAgents.length === 0) {
-          // Get all connected agents
-          targetAgents = await getConnectedAgents();
-          console.log(
-            `[AgentScan] Auto-detected ${targetAgents.length} connected agents`
-          );
-        }
-
-        if (targetAgents.length === 0) {
-          console.warn("[AgentScan] No agents connected, skipping agent scan");
-          // Store empty status in ValKey
-          const statusKey = AGENT_SCAN_KEY_PREFIX + input.scanId;
-          await valkey.set(
-            statusKey,
-            JSON.stringify({
-              scanId: input.scanId,
-              status: "completed",
-              totalAgents: 0,
-              completedAgents: 0,
-              failedAgents: 0,
-              agentStatuses: [],
-              message: "No agents connected",
-            }),
-            "EX",
-            3600 // 1 hour TTL
-          );
-
-          try {
-            await recordAgentDispatchTerminal(
-              currentScanStore,
-              input.scanId,
-              "completed"
-            );
-          } catch {
-            console.warn(
-              "[AgentScan] Could not finalize current scan after zero-agent skip"
-            );
-          }
-
-          return {
-            scanId: input.scanId,
-            dispatchedAgents: [],
-            failedAgents: [],
-            totalDispatched: 0,
-          };
-        }
-
-        const dispatchedAgents: string[] = [];
-        const failedAgents: { id: string; error: string }[] = [];
-
-        // Dispatch to each agent sequentially to avoid queue conflicts
-        // Retry once on "not connected" errors (transient stream reconnection)
-        for (const agentId of targetAgents) {
-          let result = await dispatchToAgent(
-            agentId,
-            input.scanId,
-            input.mode,
-            input.concurrency,
-            input.timeout,
-            input.templateFilter
-          );
-
-          // Retry once if agent was transiently disconnected
-          if (!result.success && result.error?.includes("not connected")) {
-            console.log(
-              `[AgentScan] Retrying dispatch to ${agentId} after transient disconnect`
-            );
-            await new Promise((r) => setTimeout(r, 1000)); // Wait 1s for reconnection
-            result = await dispatchToAgent(
-              agentId,
-              input.scanId,
-              input.mode,
-              input.concurrency,
-              input.timeout,
-              input.templateFilter
-            );
-          }
-
-          if (result.success) {
-            dispatchedAgents.push(agentId);
-          } else {
-            failedAgents.push({
-              id: agentId,
-              error: result.error || "Unknown error",
-            });
-          }
-        }
-
-        // Store dispatch metadata in ValKey
-        const statusKey = AGENT_SCAN_KEY_PREFIX + input.scanId;
-        const initialStatus = {
-          scanId: input.scanId,
-          status: dispatchedAgents.length > 0 ? "running" : "failed",
-          mode: input.mode,
-          totalAgents: dispatchedAgents.length,
-          completedAgents: 0,
-          failedAgents: failedAgents.length,
-          agentStatuses: [
-            ...dispatchedAgents.map((id) => ({
-              agentId: id,
-              status: "running",
-              hostsFound: 0,
-              vulnerabilitiesFound: 0,
-            })),
-            ...failedAgents.map((f) => ({
-              agentId: f.id,
-              status: "failed",
-              hostsFound: 0,
-              vulnerabilitiesFound: 0,
-              error: f.error,
-            })),
-          ],
-          dispatchedAt: new Date().toISOString(),
-        };
-
-        await valkey.set(
-          statusKey,
-          JSON.stringify(initialStatus),
-          "EX",
-          3600 // 1 hour TTL
-        );
-
-        // Dispatch has already happened. A projection failure cannot turn the
-        // same request into a failed dispatch or justify issuing the work again.
-        try {
-          if (dispatchedAgents.length > 0) {
-            await recordAgentDispatch(currentScanStore, input.scanId, dispatchedAgents);
-          } else {
-            await recordAgentDispatchTerminal(currentScanStore, input.scanId, "failed");
-          }
-        } catch {
-          console.warn("[AgentScan] Could not update current scan dispatch metadata");
-        }
-
-        console.log(
-          `[AgentScan] Dispatched to ${dispatchedAgents.length} agents, ${failedAgents.length} failed`
-        );
-
-        return {
-          scanId: input.scanId,
-          dispatchedAgents,
-          failedAgents,
-          totalDispatched: dispatchedAgents.length,
-        };
-      } catch (error) {
-        console.error("[AgentScan] Failed to dispatch agent scan:", error);
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Failed to dispatch agent scan";
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message });
-      }
+    .mutation(async ({ input }) => {
+      const { outcome, dispatched } = await startAgentScan({
+        currentScan: currentScanStore,
+        agentScan: agentScanStore,
+        listAgents: getConnectedAgents,
+        publishNetworkScan: (message) => handleSendMsg("scan", message),
+        requestAgent,
+      }, input);
+      void dispatched.catch(() => console.error("[AgentScan] Agent dispatch stopped unexpectedly"));
+      return { outcome };
     }),
 
   /**
@@ -318,17 +87,10 @@ export const agentScanRouter = createTRPCRouter({
     .input(z.object({ scanId: z.string() }))
     .query(async ({ input }): Promise<AgentScanStatusResult | null> => {
       try {
-        const statusKey = AGENT_SCAN_KEY_PREFIX + input.scanId;
-        const statusStr = await valkey.get(statusKey);
-
-        if (!statusStr) {
-          return null;
-        }
-
-        const status = JSON.parse(statusStr) as AgentScanStatusResult;
-        return status;
-      } catch (error) {
-        console.error("[AgentScan] Failed to get agent scan status:", error);
+        const status = await agentScanStore(input.scanId).read();
+        return status ? (JSON.parse(status) as AgentScanStatusResult) : null;
+      } catch {
+        console.error("[AgentScan] Failed to get agent scan status");
         return null;
       }
     }),

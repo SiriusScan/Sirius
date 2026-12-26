@@ -35,8 +35,8 @@ func RunAuthSurfaceSuite(cfg *Config) SuiteResult {
 			body: `{"json":{"command":"whoami","target":{"type":"engine"}}}`,
 		},
 		{
-			name: "tRPC agentScan.dispatchAgentScan without session",
-			path: "/api/trpc/agentScan.dispatchAgentScan",
+			name: "tRPC agentScan.startAgentScan without session",
+			path: "/api/trpc/agentScan.startAgentScan",
 			body: `{"json":{"scanId":"scan-test","mode":"safe","concurrency":1,"timeout":30}}`,
 		},
 	}

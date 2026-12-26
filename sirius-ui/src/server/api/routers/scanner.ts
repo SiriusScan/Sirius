@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { apiClient } from "~/server/api/shared/apiClient";
-import { CURRENT_SCAN_KEY, currentScanStore } from "~/server/currentScan";
+import { agentScanStore, CURRENT_SCAN_KEY, currentScanStore } from "~/server/currentScan";
 import type { ScanResult } from "~/types/scanTypes";
 import { handleSendMsg } from "~/server/api/routers/queue";
 import { valkey } from "~/server/valkey";
@@ -11,23 +11,6 @@ import { SCRIBE_MANIFEST_KEY } from "~/utils/scribeModules";
 
 export type { CancelScanResponse, ForceStopResponse } from "./scanner-cancellation";
 export type { SyncModulesResponse } from "./scanner-modules";
-
-function decodeScanState(raw: string): ScanResult {
-  return JSON.parse(Buffer.from(raw, "base64").toString("utf-8")) as ScanResult;
-}
-
-function encodeScanState(state: ScanResult): string {
-  return Buffer.from(JSON.stringify(state)).toString("base64");
-}
-
-async function loadCurrentScan() {
-  const raw = await currentScanStore.read();
-  return raw ? { raw, scan: decodeScanState(raw) } : null;
-}
-
-async function compareAndSetScan(expected: string, scan: ScanResult): Promise<boolean> {
-  return currentScanStore.compareAndSet(expected, encodeScanState(scan));
-}
 
 export interface ResetScanResponse {
   success: boolean;
@@ -40,6 +23,12 @@ type NetworkScanAdmissionReceipt = {
   scan_id: string;
   outcome: "submitted" | "unconfirmed" | "busy" | "failed" | "not_recorded";
   scan?: ScanResult;
+};
+
+const scanStopDependencies = {
+  currentScan: currentScanStore,
+  agentScan: agentScanStore,
+  publishCancel: (message: string) => handleSendMsg("scan_control", message),
 };
 
 export const scannerRouter = createTRPCRouter({
@@ -98,17 +87,9 @@ export const scannerRouter = createTRPCRouter({
       return { outcome: "unconfirmed" } as const;
     }),
 
-  cancelScan: createCancelScanProcedure({
-    loadScan: loadCurrentScan,
-    publishCancel: (message) => handleSendMsg("scan_control", message),
-    markCancelling: compareAndSetScan,
-  }),
+  cancelScan: createCancelScanProcedure(scanStopDependencies),
 
-  forceStopScan: createForceStopScanProcedure({
-    loadScan: loadCurrentScan,
-    publishCancel: (message) => handleSendMsg("scan_control", message),
-    markCancelled: compareAndSetScan,
-  }),
+  forceStopScan: createForceStopScanProcedure(scanStopDependencies),
 
   // Ask the scanner to pull scan modules (NSE + Scribe) from the module repo.
   syncModules: createSyncModulesProcedure({

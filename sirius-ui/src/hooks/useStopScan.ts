@@ -14,7 +14,7 @@ export interface StopScanResult {
  * - stopping: Graceful stop sent, waiting for scanner to respond
  * - force_available: Graceful stop timed out (10s), force stop button shown
  * - force_stopping: Force stop sent, waiting for state reset
- * - reset_available: Force stop timed out (5s) or failed, reset button shown
+ * - reset_available: Force stop timed out (5s), reset button shown
  */
 export type StopStage =
   | "idle"
@@ -38,6 +38,8 @@ const FORCE_STOP_TIMEOUT = 5_000;
 export function useStopScan() {
   const [isStopping, setIsStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Kept after the scan has ended, unlike `error`.
+  const [warning, setWarning] = useState<string | null>(null);
   const [stopStage, setStopStage] = useState<StopStage>("idle");
 
   const gracefulTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -51,6 +53,9 @@ export function useStopScan() {
     };
   }, []);
 
+  const utils = api.useContext();
+  const refreshScan = () => void utils.store.getValue.invalidate({ key: "currentScan" });
+
   // --- Mutations ---
 
   const cancelScanMutation = api.scanner.cancelScan.useMutation({
@@ -63,6 +68,7 @@ export function useStopScan() {
       }
       // On success, keep isStopping true — we're waiting for status polling
       // to confirm the scan actually stopped. The timeout handles escalation.
+      refreshScan();
     },
     onError: (err) => {
       setError(err.message);
@@ -76,8 +82,10 @@ export function useStopScan() {
     onSuccess: (data) => {
       if (!data.success) {
         setError(data.error || data.message);
-        setStopStage("reset_available");
+        setStopStage("force_available");
       } else if (data.status) {
+        setWarning(data.warning ?? null);
+        refreshScan();
         setError(null);
         setStopStage("idle");
       } else {
@@ -88,7 +96,7 @@ export function useStopScan() {
     },
     onError: (err) => {
       setError(err.message);
-      setStopStage("reset_available");
+      setStopStage("force_available");
       setIsStopping(false);
     },
   });
@@ -119,6 +127,7 @@ export function useStopScan() {
 
       setIsStopping(true);
       setError(null);
+      setWarning(null);
       setStopStage("stopping");
 
       // Start the escalation timeout
@@ -197,7 +206,7 @@ export function useStopScan() {
         const errorMessage =
           err instanceof Error ? err.message : "Failed to force stop scan";
         setError(errorMessage);
-        setStopStage("reset_available");
+        setStopStage("force_available");
         setIsStopping(false);
         return {
           success: false,
@@ -248,16 +257,27 @@ export function useStopScan() {
 
   const handleScanStatusChange = useCallback(
     (status: string | undefined) => {
+      if (status === "cancelling" && stopStage === "idle") {
+        // Stopped from another tab or before a reload. Offer force stop here too,
+        // otherwise nothing on this page could end the scan.
+        if (gracefulTimeoutRef.current) clearTimeout(gracefulTimeoutRef.current);
+        gracefulTimeoutRef.current = setTimeout(() => {
+          setStopStage((current) =>
+            current === "idle" ? "force_available" : current
+          );
+        }, GRACEFUL_STOP_TIMEOUT);
+        return;
+      }
       if (
-        stopStage !== "idle" &&
         status !== "pending" &&
         status !== "running" &&
         status !== "cancelling"
       ) {
-        // Scan is no longer active — reset stop state
         if (gracefulTimeoutRef.current)
           clearTimeout(gracefulTimeoutRef.current);
         if (forceTimeoutRef.current) clearTimeout(forceTimeoutRef.current);
+        if (stopStage === "idle") return;
+        // Scan is no longer active — reset stop state
         setStopStage("idle");
         setIsStopping(false);
         setError(null);
@@ -270,6 +290,8 @@ export function useStopScan() {
     setError(null);
   }, []);
 
+  const clearWarning = useCallback(() => setWarning(null), []);
+
   return {
     // Tier 1: Graceful stop
     stopScan,
@@ -281,6 +303,8 @@ export function useStopScan() {
     stopStage,
     isStopping,
     error,
+    warning,
+    clearWarning,
     clearError,
     // Called by parent when scan status changes (from polling)
     handleScanStatusChange,

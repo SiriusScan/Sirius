@@ -59,6 +59,8 @@ export function useScanOrchestration({
     stopStage,
     isStopping,
     error: stopError,
+    warning: stopWarning,
+    clearWarning: clearStopWarning,
     handleScanStatusChange,
   } = useStopScan();
   const { data: profileData } = trpcApi.templates.getTemplates.useQuery();
@@ -95,6 +97,7 @@ export function useScanOrchestration({
   );
 
   const handleScan = useCallback(async () => {
+    clearStopWarning();
     try {
       const isAgentOnlyProfile = isProfileAgentOnly(selectedProfile);
 
@@ -183,6 +186,7 @@ export function useScanOrchestration({
     isProfileAgentEnabled,
     isProfileAgentOnly,
     initiateScan,
+    clearStopWarning,
   ]);
 
   const handleStopScan = useCallback(async () => {
@@ -237,6 +241,7 @@ export function useScanOrchestration({
     error,
     unconfirmedScanId,
     stopError,
+    stopWarning,
     handleScanStatusChange,
   };
 }

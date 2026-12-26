@@ -99,6 +99,17 @@ func TestNormalizeTemplateEnabledScripts(t *testing.T) {
 	}
 }
 
+func TestAgentOnlyProfileValidation(t *testing.T) {
+	p := &Template{ID: "custom-agent", Name: "Custom agent", ScanOptions: TemplateOptions{ScanTypes: []string{}}}
+	for _, agent := range []*AgentScanConfig{nil, {}, {Enabled: true}} {
+		p.ScanOptions.AgentScan = agent
+		wantValid := agent != nil && agent.Enabled
+		if err := validateTemplate(p); (err == nil) != wantValid {
+			t.Fatalf("agent=%+v: unexpected validation result: %v", agent, err)
+		}
+	}
+}
+
 func TestScribeOnlyVulnerabilityTemplate(t *testing.T) {
 	t.Parallel()
 

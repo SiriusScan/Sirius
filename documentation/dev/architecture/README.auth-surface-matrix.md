@@ -91,7 +91,7 @@ All routes are under API key middleware except explicit health bypass.
 | system | `/api/v1/system/health`, `/api/v1/system/logs`, `/api/v1/system/resources` | Read | API key |
 | admin | `/api/v1/admin/command` | Exec | API key |
 | logs | `/api/v1/logs`, `/api/v1/logs/stats`, `/api/v1/logs/clear`, `/api/v1/logs/:logId` | Read/Write/Delete | Internal service API key (`SIRIUS_API_KEY_FILE` preferred, `SIRIUS_API_KEY` fallback). Browser UI uses tRPC `logs` router (session), not direct calls. |
-| host | `/host/*`, `/vulnerability/:id/sources` | Read/Write/Delete | API key |
+| host | `/host/*`, `/vulnerability/:id/sources`, `/vulnerability/:id/hosts` | Read/Write/Delete | API key |
 | vulnerability | `/vulnerability/:id`, `/vulnerability/`, `/vulnerability/delete` | Read/Write/Delete | API key |
 | template | `/templates/*` | Read/Write/Delete | API key |
 | agent template | `/api/agent-templates/*` | Read/Write/Delete/Exec | API key |

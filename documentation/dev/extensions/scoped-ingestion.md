@@ -8,6 +8,7 @@ tags: ["extensions", "ingestion", "scope", "authorization"]
 related_docs:
   - "../architecture/ADR.004-extension-contracts.md"
   - "../architecture/README.api-openapi-contract.md"
+  - "../architecture/README.finding-resolution.md"
 ---
 
 # Scoped host ingestion extension
@@ -20,7 +21,11 @@ failing resolver denies the request. Do not trust a subject header, body field,
 or query parameter by itself as authorization.
 
 The body has `host`, `source`, and optional `software_inventory`,
-`system_fingerprint`, and `agent_metadata` fields. Scope comes only from the
+`system_fingerprint`, `agent_metadata`, and `coverage` fields. `coverage` says
+which checks came back clean; see
+[Finding resolution](../architecture/README.finding-resolution.md). Coverage that
+cannot be used is logged and ignored, and the report is still stored. It only
+affects findings in the resolved scope. Scope comes only from the
 resolver. The handler validates the host address and uses the SDK scoped report
 transaction; invalid reports return 400, resolver failures return 403, and a
 successful write returns 204. Unexpected persistence failures return 500.

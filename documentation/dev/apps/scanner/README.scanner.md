@@ -1133,9 +1133,30 @@ func (sm *ScanManager) submitHostWithSource(host sirius.Host, toolName string) e
     "name": "nmap",
     "version": "7.94",
     "config": "ports:1-10000;aggressive:true;template:high-risk;host:scanner-01;..."
+  },
+  "coverage": {
+    "version": 1,
+    "started_at": "2026-12-24T10:00:00Z",
+    "completed_at": "2026-12-24T10:00:12Z",
+    "sent_at": "2026-12-24T10:00:14Z",
+    "clean_checks": [
+      {
+        "id": "nse:smb2-security-mode",
+        "revision": "sha256:<64 hex digits>",
+        "context": "smb:445",
+        "port": 0,
+        "protocol": ""
+      }
+    ]
   }
 }
 ```
+
+`coverage` is optional. It lists the checks that ran and stated the safe result,
+so that the API can resolve their older findings. A report without it resolves
+nothing. The response says what happened to it in `coverage.status`: `applied`,
+`ignored` (with a `reason`) or `absent`. See
+[Finding resolution](../../architecture/README.finding-resolution.md).
 
 ### Database Storage
 

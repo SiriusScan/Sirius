@@ -14,8 +14,15 @@ void test("scribe keys are not reachable through the generic store procedures", 
   }
 });
 
-void test("existing key rules are unchanged", () => {
-  for (const key of ["nse:manifest", "nse:script:x", "currentScan", "agent_scan:1"]) {
+void test("the browser can read scan state but never write it", () => {
+  for (const key of ["currentScan", "agent_scan:1"]) {
+    assert.equal(isReadableKey(key), true, key);
+    assert.equal(isWritableKey(key), false, key);
+  }
+});
+
+void test("other key rules are unchanged", () => {
+  for (const key of ["nse:manifest", "nse:script:x"]) {
     assert.equal(isReadableKey(key), true, key);
     assert.equal(isWritableKey(key), true, key);
   }

@@ -25,18 +25,13 @@ func RunAuthSurfaceSuite(cfg *Config) SuiteResult {
 			body: `{"json":{"key":"currentScan","value":"{}"}}`,
 		},
 		{
-			name: "tRPC queue.sendMsg without session",
-			path: "/api/trpc/queue.sendMsg",
-			body: `{"json":{"queue":"agent_commands","message":"{\"action\":\"list_agents\"}"}}`,
-		},
-		{
 			name: "tRPC terminal.executeCommand without session",
 			path: "/api/trpc/terminal.executeCommand",
 			body: `{"json":{"command":"whoami","target":{"type":"engine"}}}`,
 		},
 		{
-			name: "tRPC agentScan.dispatchAgentScan without session",
-			path: "/api/trpc/agentScan.dispatchAgentScan",
+			name: "tRPC agentScan.startAgentScan without session",
+			path: "/api/trpc/agentScan.startAgentScan",
 			body: `{"json":{"scanId":"scan-test","mode":"safe","concurrency":1,"timeout":30}}`,
 		},
 	}

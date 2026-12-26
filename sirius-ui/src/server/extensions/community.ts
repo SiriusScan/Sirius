@@ -25,7 +25,6 @@ export const communityServerExtension: SiriusServerExtension = {
       requiredCapabilities: ["api.vulnerabilities"],
     },
     { namespace: "store", requiredCapabilities: ["storage.valkey"] },
-    { namespace: "queue", requiredCapabilities: ["messaging.queues"] },
     { namespace: "user", requiredCapabilities: ["auth.local_users"] },
     { namespace: "terminal", requiredCapabilities: ["ui.terminal"] },
     { namespace: "agent", requiredCapabilities: ["agents.remote"] },

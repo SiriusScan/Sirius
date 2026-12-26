@@ -15,7 +15,7 @@ import {
   RotateCcw,
   type LucideIcon,
 } from "lucide-react";
-import { type ScanResult, type SubScan } from "~/types/scanTypes";
+import { type AgentSubScanMetadata, type ScanResult, type SubScan } from "~/types/scanTypes";
 import { describeNetworkInventory, projectNetworkInventory } from "~/utils/networkInventory";
 import { normalizeSeverity } from "~/utils/riskScoreCalculator";
 import { SEVERITY_COLORS, type SeverityLevel } from "~/utils/severityTheme";
@@ -162,6 +162,19 @@ export const VulnerabilitySeverityCards: React.FC<
   );
 };
 
+/** Plain lines that say why agents were not scanned. */
+export function describeAgentProblems(agent: SubScan | undefined): string[] {
+  const metadata = agent?.metadata as Partial<AgentSubScanMetadata> | undefined;
+  const failed = (metadata?.agent_statuses ?? []).filter((row) => row.status === "failed");
+  return [
+    ...(metadata?.message ? [metadata.message] : []),
+    ...failed.map((row) => {
+      const reason = row.error ?? "Failed without a reason";
+      return reason.includes(row.agent_id) ? reason : `${row.agent_id}: ${reason}`;
+    }),
+  ];
+}
+
 interface ScanStatusProps {
   results: ScanResult;
   /** Callback to stop the active scan — shown as a compact button beside the scan bar */
@@ -217,6 +230,7 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
     inventory.status !== "untracked" || status === "completed" || status === "cancelled" ||
     status === "failed" || results.sub_scans?.network?.status === "completed"
   );
+  const agentProblems = describeAgentProblems(results.sub_scans?.agent);
   const inventoryDetails = showInventory ? describeNetworkInventory(inventory) : null;
 
   useEffect(() => {
@@ -465,6 +479,9 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
                   if (subScan.status === "completed") {
                     return <CheckCircle2 className="h-3 w-3 text-emerald-400" />;
                   }
+                  if (subScan.status === "cancelled") {
+                    return <AlertCircle className="h-3 w-3 text-orange-400" />;
+                  }
                   if (subScan.status === "failed") {
                     return <AlertCircle className="h-3 w-3 text-red-400" />;
                   }
@@ -487,6 +504,14 @@ export const ScanStatus: React.FC<ScanStatusProps> = ({
             );
           })}
         </div>
+      )}
+
+      {agentProblems.length > 0 && (
+        <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto px-4 text-xs text-slate-300" role="status">
+          {agentProblems.map((problem) => (
+            <li key={problem}>{problem}</li>
+          ))}
+        </ul>
       )}
     </div>
   );

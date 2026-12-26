@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readAgentList } from "./agentList";
 import { createTimeoutMonitor } from "./queueTimeouts";
+import { communityServerExtension } from "../../extensions/community";
+
+test("browser queue messages cannot bypass agent or scan controls", () => {
+  assert.equal(communityServerExtension.routerNamespaces?.some(({ namespace }) => namespace === "queue"), false);
+});
 
 test("zero agents skip the legacy queue", { timeout: 2000 }, async () => {
   const fail = () => assert.fail("unexpected queue call");
@@ -13,9 +18,9 @@ test("zero agents skip the legacy queue", { timeout: 2000 }, async () => {
 test("legacy responses have a two-second wait and errors remain visible", async () => {
   assert.deepEqual(await readAgentList("{}", async (timeoutMs) => {
     assert.equal(timeoutMs, 2000);
-    return '["b"]';
+    return ["b"];
   }), ["b"]);
-  await assert.rejects(readAgentList("malformed", async () => "[null]"));
+  await assert.rejects(readAgentList("malformed", async () => [null]));
 });
 
 test("alert once at three timeouts per queue in a rolling minute", () => {

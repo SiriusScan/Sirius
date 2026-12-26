@@ -108,7 +108,14 @@ export interface SubScanProgress {
 export interface SubScan {
   type: string;
   enabled: boolean;
-  status: "pending" | "dispatching" | "running" | "completed" | "failed";
+  status:
+    | "pending"
+    | "dispatching"
+    | "running"
+    | "cancelling"
+    | "completed"
+    | "failed"
+    | "cancelled";
   progress: SubScanProgress;
   metadata?: Record<string, unknown>;
 }
@@ -118,12 +125,14 @@ export interface AgentSubScanMetadata {
   mode?: AgentScanMode;
   dispatched_agents: string[];
   agent_statuses: AgentScanStatus[];
+  /** Why no agent was scanned, for example "No agents connected" */
+  message?: string;
 }
 
-/** Per-agent scan status (pending/running/completed/failed, hosts and vulns found). */
+/** Per-agent scan status (pending/running/completed/failed/cancelled, hosts and vulns found). */
 export interface AgentScanStatus {
   agent_id: string;
-  status: "pending" | "running" | "completed" | "failed" | "timeout";
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
   started_at?: string;
   completed_at?: string;
   hosts_found: number;

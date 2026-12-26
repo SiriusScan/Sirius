@@ -24,7 +24,7 @@ const fetchWithTimeout: typeof fetch = (input, options) => {
   const url = input instanceof Request ? input.url : String(input);
   const timeout = url.includes("terminal.executeCommand")
     ? 300000
-    : url.includes("agent.") ? 30000 : 15000;
+    : url.includes("agent.") || url.includes("agentScan.startAgentScan") ? 30000 : 15000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   return fetch(input, { ...options, signal: controller.signal })

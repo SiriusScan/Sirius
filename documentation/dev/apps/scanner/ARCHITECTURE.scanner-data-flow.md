@@ -47,8 +47,8 @@ The scanner system uses a **single live scan state** stored in ValKey under the 
 ## Network Scan Flow
 
 1. **UI** – User configures targets and scan options, clicks “Start Scan”.
-2. **tRPC** – UI calls `queue.sendMsg` (and optionally scanner/start endpoints) and `store.setValue` with key `currentScan` to write initial `ScanResult` (id, status, targets, empty hosts/vulnerabilities, `sub_scans.network`).
-3. **go-api / Queue** – Scan request (id, targets, options, priority) is published to the **RabbitMQ** `scan` queue (either via go-api or via tRPC router in sirius-ui that publishes to RabbitMQ).
+2. **tRPC** – UI calls `scanner.submitNetworkScan`. The API writes the initial `ScanResult` to `currentScan` only if no other scan is active. The browser never writes scan state.
+3. **go-api / Queue** – Scan request (id, targets, options, priority) is published to the **RabbitMQ** `scan` queue by the API (network-only scans) or by the UI server (combined scans).
 4. **app-scanner** – Consumes the message from the `scan` queue, expands targets to IPs, runs the scan pipeline (e.g. enumeration → discovery → vulnerability), and for each host/vulnerability discovered:
    - Reads current `currentScan` from ValKey (or receives it in context),
    - Merges new hosts/vulnerabilities and updates progress,
@@ -61,13 +61,13 @@ So: **UI → tRPC → go-api (or tRPC) → RabbitMQ → app-scanner → ValKey �
 
 ## Agent Scan Flow
 
-1. **UI** – Same scan start; if agent scan is enabled, UI builds `sub_scans.agent` (status `dispatching`, progress 0/0) and writes initial `ScanResult` to ValKey via `store.setValue` with key `currentScan`.
-2. **tRPC** – UI calls `agentScan.dispatchAgentScan` with scan id and agent scan config.
-3. **go-api / gRPC** – go-api (or backend invoked by tRPC) uses **gRPC** to communicate with **app-agent** to dispatch template scans to connected agents.
+1. **UI** – Same scan start; if agent scan is enabled, UI makes one call to `agentScan.startAgentScan`, for agent-only and combined scans.
+2. **tRPC** – The UI server stores the scan with one `pending` row per agent in `currentScan` (only if no other scan is active) and in `agent_scan:<id>`. Then it publishes the network request, if any, and answers the browser.
+3. **RabbitMQ / gRPC** – The UI server keeps sending the scan command for each agent through the `agent_commands` queue. The agent server passes it on by **gRPC**. Each answer turns that agent's row into `running` or `failed` with a reason.
 4. **app-agent** – Runs templates on remote hosts, collects results, and reports back (e.g. via gRPC or callback to API). The component that holds the “current scan” state (e.g. go-api or a worker) updates the `currentScan` value in **ValKey**: merges agent-discovered hosts and vulnerabilities, updates `sub_scans.agent` status and progress.
 5. **UI polling** – Same as network: UI polls `store.getValue("currentScan")`, decodes the result, and displays agent-origin hosts and vulnerabilities (with source attribution).
 
-So: **UI → tRPC → go-api → gRPC → app-agent → (results) → ValKey → UI polling.**
+So: **UI → tRPC → RabbitMQ → agent server → gRPC → app-agent → (results) → ValKey → UI polling.**
 
 ---
 
@@ -98,11 +98,11 @@ sequenceDiagram
   participant DB as PostgreSQL
 
   UI->>tRPC: Start scan (targets, options)
-  tRPC->>Valkey: setValue("currentScan", initial ScanResult)
+  tRPC->>Valkey: Create currentScan if no scan is active
   tRPC->>API: (optional) start / queue
   API->>RMQ: Publish scan message (network)
-  tRPC->>API: dispatchAgentScan (if agent enabled)
-  API->>gRPC: Dispatch to agents
+  tRPC->>RMQ: One scan command per agent (if agent enabled)
+  RMQ->>gRPC: Dispatch to agents
   gRPC->>Agent: Run templates on hosts
 
   loop Network scan

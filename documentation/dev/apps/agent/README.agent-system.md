@@ -237,14 +237,13 @@ enum MessageType {
 ```
 1. UI/API → RabbitMQ
    └─ Queue: agent_commands
-   └─ Message: {action, command, agentId, userId, timestamp}
+   └─ Message includes responseQueue and correlationId
 
 2. Server consumes from RabbitMQ
    └─ Validates agent is connected
-   └─ Sends ACK to agent_response queue
-   └─ Generates commandId = "agentId:timestamp"
-   └─ Stores in pendingCommands map
+   └─ Assigns commandId = "agentId:correlationId" for private requests
    └─ Forwards to agent via gRPC stream
+   └─ Reports acceptance or refusal on the request's private queue
 
 3. Agent receives COMMAND message
    └─ Checks internal command registry
@@ -253,10 +252,9 @@ enum MessageType {
    └─ Sends RESULT message to server
 
 4. Server receives RESULT message
-   └─ Looks up commandId from pendingCommands
+   └─ Matches the result to its command ID
    └─ Creates CommandResponse object
-   └─ Stores in Valkey: key = "cmd:result:{commandId}"
-   └─ Logs to file
+   └─ Stores in Valkey: key = "cmd:response:{agentId}:{commandId}"
    └─ Sends ACKNOWLEDGMENT to agent
 
 5. UI/API polls Valkey
@@ -675,15 +673,26 @@ Agent Metadata (future):
 agent_commands
   └─ Purpose: Commands from UI/API to agents
   └─ Format: JSON
-  └─ Schema: {action, command, agentId, userId, timestamp, target}
+   └─ Fields include action, userId, timestamp, responseQueue and correlationId
   └─ Consumers: Agent Server
 
-agent_response
-  └─ Purpose: Acknowledgments and responses to UI/API
-  └─ Format: JSON
-  └─ Schema: {success, message, output, error}
-  └─ Consumers: sirius-api
+agent_response.rpc.<correlationId>
+  └─ One exclusive, auto-delete queue per request
+  └─ JSON: {correlationId, response}
+  └─ Consumer: the UI server request that declared the queue
 ```
+
+Upgrade the engine before the UI. Agent terminal output requires an engine
+that returns `commandId`. Older engines can run the command but the UI withholds
+the result because matching identical commands by text can mix up users.
+Older callers can still use `agent_response`.
+The UI requires private replies and checks the correlation ID before accepting a
+response. A timeout after dispatch leaves command execution uncertain. Check the
+target before repeating a command with side effects.
+
+The engine terminal service can recreate its reply queue for a late result.
+The UI retries deletion after 1, 10 and 60 minutes. A UI restart cancels these
+timers, and a later result can remain in RabbitMQ until the broker restarts.
 
 #### Message Examples
 
@@ -1122,18 +1131,16 @@ Agent Health Check:
 
 ### Connection Failures
 
-```
-Agent Reconnection Strategy:
-  1. Detect connection loss (stream error)
-  2. Wait with exponential backoff:
-     ├─ 1st retry: 1 second
-     ├─ 2nd retry: 2 seconds
-     ├─ 3rd retry: 4 seconds
-     └─ Max: 60 seconds
-  3. Attempt reconnection
-  4. Resume from last sync point
-  5. Resend pending commands
-```
+Updated agents reconnect after a random delay. For network errors the delay
+ceiling doubles from one second to one minute. Rejected credentials, certificate
+errors and duplicate agent IDs trigger slower retries. Check the enrollment,
+certificate chain and host identity before restarting an agent. Keep TLS and
+token verification enabled.
+
+After a server restart, allow time for the agent to reconnect and report active
+scans. The server measures the disconnect grace period (90 seconds by default)
+from when it first observes a missing agent with the scan store available.
+Server downtime is additional. A failed agent row retains earlier findings.
 
 ### Command Failures
 

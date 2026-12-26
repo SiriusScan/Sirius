@@ -541,8 +541,9 @@ func validateTemplate(template *Template) error {
 	if template.Name == "" {
 		return fmt.Errorf("template name is required")
 	}
-	if len(template.ScanOptions.ScanTypes) == 0 {
-		return fmt.Errorf("template must have at least one scan type")
+	agent := template.ScanOptions.AgentScan
+	if len(template.ScanOptions.ScanTypes) == 0 && (agent == nil || !agent.Enabled) {
+		return fmt.Errorf("enable an agent scan or at least one network phase")
 	}
 	return validateTemplateScribePolicyArgs(template)
 }

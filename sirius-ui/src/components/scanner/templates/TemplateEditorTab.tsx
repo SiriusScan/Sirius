@@ -91,6 +91,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
 }) => {
   const [form, setForm] = useState<ProfileForm>(newProfileForm);
   const { name, description, scanTypes, agentScan } = form;
+  const hasScan = agentScan.enabled || scanTypes.length > 0;
 
   const [dirty, setDirty] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -313,8 +314,8 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
       toast.error("Profile name is required");
       return false;
     }
-    if (scanTypes.length === 0) {
-      toast.error("Turn on at least one scan phase");
+    if (!hasScan) {
+      toast.error("Enable an agent scan or at least one network phase");
       return false;
     }
     const review = reviewPolicyArgs(
@@ -730,7 +731,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
           {!loadingTemplate && !templateMissing && (
             <>
               <p className="truncate">
-                {pipelineLabels.length > 0 ? pipelineLabels.join(" → ") : "No phases"}
+                {pipelineLabels.length > 0 ? pipelineLabels.join(" → ") : "Network scan off"}
                 {vulnerabilityPhaseEnabled && (
                   <span className="text-gray-300">
                     {" · "}
@@ -760,7 +761,7 @@ const TemplateEditorTab: React.FC<TemplateEditorTabProps> = ({
           {!templateMissing && (
             <Button
               onClick={handleSave}
-              disabled={loadingTemplate || !name.trim() || scanTypes.length === 0 || isSaving}
+              disabled={loadingTemplate || !name.trim() || !hasScan || isSaving}
             >
               {isSaving ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

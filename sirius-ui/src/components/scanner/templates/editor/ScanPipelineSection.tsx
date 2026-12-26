@@ -142,8 +142,8 @@ export const ScanPipelineSection: React.FC<ScanPipelineSectionProps> = ({
           })}
         </ol>
         {scanTypes.length === 0 && (
-          <p className="mt-2 text-xs text-red-400" role="alert">
-            Turn on at least one phase.
+          <p className="mt-2 text-xs text-gray-400">
+            Network scanning is off. Enable Agent Scan below to run only on connected agents.
           </p>
         )}
       </div>

@@ -16,6 +16,8 @@ import {
 } from "~/utils/reportGenerator";
 import { useScanResults } from "~/hooks/useScanResults";
 import { createLiveScanExport, liveScanExportFields } from "~/utils/networkInventory";
+import { parseScribeCoverage } from "~/utils/scribeCoverage";
+import { api } from "~/utils/api";
 import { useScanDataMapping } from "~/hooks/useScanDataMapping";
 import { useScanOrchestration } from "~/hooks/useScanOrchestration";
 import { Button } from "~/components/lib/ui/button";
@@ -51,6 +53,20 @@ const ScannerContent: React.FC = () => {
   const scanResults = useScanResults();
   const { hostList, vulnerabilityList } = useScanDataMapping(
     scanResults.hosts, scanResults.vulnerabilities,
+  );
+  // Titles for the check summary. Asked for only when a scan has one, and shared
+  // with the module library through the query cache.
+  const hasCoverage = useMemo(
+    () => parseScribeCoverage(scanResults.scanResult) !== null, [scanResults.scanResult],
+  );
+  const { data: scribeCatalog } = api.store.getScribeModules.useQuery(undefined, {
+    enabled: hasCoverage,
+    staleTime: 1000 * 60 * 5,
+    refetchOnWindowFocus: false,
+  });
+  const checkTitles = useMemo(
+    () => new Map((scribeCatalog?.modules ?? []).map(({ id, title }) => [id, title])),
+    [scribeCatalog],
   );
   const liveScan = createLiveScanExport(scanResults.scanResult);
   const exportMetadata = liveScanExportFields(liveScan);
@@ -316,6 +332,7 @@ const ScannerContent: React.FC = () => {
                   stopStage={stopStage}
                   onRescan={handleScan}
                   isRescanLoading={isLoading}
+                  checkTitles={checkTitles}
                 />
 
                 <div className="scanner-divider"></div>

@@ -17,10 +17,10 @@ type ScopeResolver func(*fiber.Ctx) (scope.ResourceScope, error)
 // installs an authenticated resolver. An absent or failing resolver denies the
 // request; no client field can select the persistence scope.
 func ScopedHostIngest(resolve ScopeResolver) fiber.Handler {
-	return scopedHostIngest(resolve, host.AddReportScoped)
+	return scopedHostIngest(resolve, host.AddReportScopedWithResult)
 }
 
-func scopedHostIngest(resolve ScopeResolver, save func(scope.ResourceScope, host.Report) error) fiber.Handler {
+func scopedHostIngest(resolve ScopeResolver, save func(scope.ResourceScope, host.Report) (host.ReportResult, error)) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if resolve == nil || save == nil {
 			return c.SendStatus(fiber.StatusServiceUnavailable)
@@ -33,13 +33,14 @@ func scopedHostIngest(resolve ScopeResolver, save func(scope.ResourceScope, host
 		if err := c.BodyParser(&request); err != nil || !isValidSingleHostIP(request.Host.IP) {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid host report"})
 		}
-		report := host.Report{Host: request.Host, Source: request.Source, SoftwareInventory: request.SoftwareInventory, SystemFingerprint: request.SystemFingerprint, AgentMetadata: request.AgentMetadata}
-		if err := save(resourceScope, report); err != nil {
+		result, err := save(resourceScope, request.report())
+		if err != nil {
 			if errors.Is(err, host.ErrInvalidReport) {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid host report"})
 			}
 			return c.SendStatus(fiber.StatusInternalServerError)
 		}
+		reportStored(request.Source.Name, result, host.InvalidateMostVulnerableHostsCache)
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

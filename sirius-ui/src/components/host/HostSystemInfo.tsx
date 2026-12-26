@@ -164,7 +164,7 @@ export const HostSystemInfo: React.FC<HostSystemInfoProps> = ({
             <div className="scanner-section scanner-section-padding">
               <h4 className={`${SECTION_HEADER} mb-3`}>Security</h4>
               <div className="space-y-2">
-                <InfoRow icon={<AlertTriangle className="h-3.5 w-3.5" />} label="Vulnerabilities" value={host.vulnerabilityCount === 0 ? "None" : String(host.vulnerabilityCount)} valueColor={host.vulnerabilityCount > 0 ? "text-red-400" : "text-emerald-400"} />
+                <InfoRow icon={<AlertTriangle className="h-3.5 w-3.5" />} label="Vulnerabilities" value={host.vulnerabilityCount === 0 ? "None active" : `${host.vulnerabilityCount} active`} valueColor={host.vulnerabilityCount > 0 ? "text-red-400" : "text-gray-400"} />
                 <InfoRow icon={<Users className="h-3.5 w-3.5" />} label="Accounts" value={`${metrics.users} users, ${metrics.groups} groups`} />
                 <InfoRow icon={<Key className="h-3.5 w-3.5" />} label="Certificates" value={String(metrics.certificates)} />
                 <InfoRow icon={<Shield className="h-3.5 w-3.5" />} label="Attack surface" value={`${metrics.networkInterfaces} interfaces`} />

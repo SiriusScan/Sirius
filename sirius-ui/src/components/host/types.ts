@@ -6,6 +6,7 @@
  */
 
 import type { VulnerabilityWithSource as SourceRow } from "~/server/api/routers/host";
+import type { FindingSummary } from "~/utils/findingStatus";
 import type { ScribeFindingDetails } from "~/utils/scribeModules";
 
 // Re-export upstream types consumers may need
@@ -36,7 +37,7 @@ export type SeverityLevel = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFORMATIO
 // ─── Deduplicated Data ──────────────────────────────────────────────────────
 
 /** A vulnerability deduplicated across sources, ready for table display. */
-export interface DeduplicatedVulnerability {
+export interface DeduplicatedVulnerability extends FindingSummary {
   cve: string;
   severity: SeverityLevel;
   description: string;
@@ -90,6 +91,8 @@ export interface HostFindingObservation {
   version?: string;
   firstSeen?: string;
   lastSeen?: string;
+  resolvedAt?: string;
+  reopenedAt?: string;
   status?: string;
   confidence?: number;
   /** Reported endpoint; absent for host-level and legacy observations. */
@@ -142,13 +145,13 @@ export interface HostPageData {
   updatedAt?: string;
   /** Discovery sources (e.g., "nmap", "agent", "rustscan") */
   sources: string[];
-  /** Deduplicated vulnerabilities across all sources */
+  /** Active vulnerabilities, deduplicated across all sources */
   vulnerabilities: DeduplicatedVulnerability[];
   /** Ports deduplicated by number + protocol across sources, every recorded state */
   ports: DeduplicatedPort[];
-  /** Vulnerability counts by severity */
+  /** Active vulnerability counts by severity */
   severityCounts: SeverityCounts;
-  /** Total vulnerability count */
+  /** Active vulnerability count */
   vulnerabilityCount: number;
   /** Count of ports recorded as open by at least one source */
   portCount: number;

@@ -39,6 +39,7 @@ func (h *HostRouteSetter) SetupRoutes(app *fiber.App) {
 	hostRoutes.Get("/:id/history", handlers.GetHostHistory)
 	hostRoutes.Get("/:id/vulnerability/:vulnId/history", handlers.GetVulnerabilityHistory)
 
-	// Vulnerability source endpoint (at app level, not host level)
+	// Vulnerability source and host endpoints (at app level, not host level)
 	app.Get("/vulnerability/:id/sources", handlers.GetVulnerabilitySources)
+	app.Get("/vulnerability/:id/hosts", handlers.GetVulnerabilityHosts)
 }

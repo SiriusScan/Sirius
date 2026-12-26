@@ -9,12 +9,10 @@
  * matching Dashboard, Scanner, etc.
  */
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useRouter } from "next/router";
 import Layout from "~/components/Layout";
-import { VulnerabilityTable } from "~/components/VulnerabilityTable";
-import { columns, type VulnTableData } from "~/components/VulnerabilityTableColumns";
-import { FindingEvidence } from "~/components/host/FindingEvidence";
+import { HostFindingsPanel, type FindingFilter } from "~/components/host/HostFindingsPanel";
 import HostHeader from "~/components/host/HostHeader";
 import HostTabs from "~/components/host/HostTabs";
 import HostOverview from "~/components/host/HostOverview";
@@ -32,23 +30,7 @@ const HostDetailsPage = () => {
   const { hostData, vulnerabilities, editFormData, isLoading, isError, refetch } = useHostData(ip);
   const { state: prefs, setActiveTab, setSystemSubTab } = useHostPersistence(ip);
   const [isEditMode, setIsEditMode] = useState(false);
-
-  const findingsById = useMemo(
-    () => new Map(vulnerabilities.map((finding) => [finding.cve, finding])),
-    [vulnerabilities],
-  );
-
-  const enhancedColumns = useMemo(() => [
-    ...columns,
-    {
-      accessorKey: "sources",
-      header: "Source evidence",
-      cell: ({ row }: { row: { original: VulnTableData } }) => {
-        const finding = findingsById.get(row.original.cve);
-        return finding ? <FindingEvidence finding={finding} /> : null;
-      },
-    },
-  ], [findingsById]);
+  const [findingFilter, setFindingFilter] = useState<FindingFilter>("active");
 
   // ── Loading ─────────────────────────────────────────────────────────────
   if (!router.isReady || (ip && isLoading)) {
@@ -102,28 +84,18 @@ const HostDetailsPage = () => {
         {prefs.activeTab === "overview" && (
           <HostOverview
             host={hostData}
-            vulnerabilities={vulnerabilities}
+            vulnerabilities={hostData.vulnerabilities}
             onTabChange={setActiveTab}
           />
         )}
 
         {prefs.activeTab === "vulnerabilities" && (
-          vulnerabilities.length > 0 ? (
-            <div className="scanner-table-wrapper">
-              <VulnerabilityTable
-                columns={enhancedColumns}
-                data={vulnerabilities}
-                onRowClick={(vuln) => {
-                  void router.push(`/vulnerability?id=${encodeURIComponent(vuln.cve)}`);
-                }}
-              />
-            </div>
-          ) : (
-            <div className="scanner-section scanner-section-padding">
-              <p className="text-sm text-gray-300">No findings recorded for this host.</p>
-              <p className="mt-1 text-xs text-gray-400">Assessment coverage is unknown.</p>
-            </div>
-          )
+          <HostFindingsPanel
+            findings={vulnerabilities}
+            filter={findingFilter}
+            onFilterChange={setFindingFilter}
+            onOpen={(id) => void router.push(`/vulnerability?id=${encodeURIComponent(id)}`)}
+          />
         )}
 
         {prefs.activeTab === "system" && <HostSystemInfo host={hostData} activeSubTab={prefs.systemSubTab} onSubTabChange={setSystemSubTab} />}

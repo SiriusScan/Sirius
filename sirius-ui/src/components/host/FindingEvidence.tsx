@@ -1,7 +1,13 @@
 import React from "react";
+import { FindingStatusBadge } from "~/components/shared/FindingStatusBadge";
 import { SourceBadge } from "~/components/shared/SourceBadge";
+import { readFindingStatus } from "~/utils/findingStatus";
 import { shortSha, type BoundedEvidence, type ScribeFindingDetails } from "~/utils/scribeModules";
-import type { DeduplicatedVulnerability, HostFindingSnapshot } from "./types";
+import type {
+  DeduplicatedVulnerability,
+  HostFindingObservation,
+  HostFindingSnapshot,
+} from "./types";
 
 function EvidenceValue({ value }: { value: BoundedEvidence }) {
   if (value === null || typeof value !== "object") {
@@ -95,11 +101,26 @@ function ScribeDetails({ scribe }: { scribe: ScribeFindingDetails }) {
   );
 }
 
-function ObservationTime({ value }: { value?: string }) {
+export function ObservationTime({ value }: { value?: string }) {
   return value ? (
     <time dateTime={value}>{new Date(value).toLocaleString()}</time>
   ) : (
     "Unknown"
+  );
+}
+
+function ObservationStatus({ observation }: { observation: HostFindingObservation }) {
+  const status = readFindingStatus(observation.status);
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <FindingStatusBadge status={status} />
+      {status !== observation.status && (
+        <span className="text-gray-400">Reported status: {observation.status ?? "unknown"}</span>
+      )}
+      {status === "active" && observation.reopenedAt && (
+        <span>Reopened <ObservationTime value={observation.reopenedAt} /></span>
+      )}
+    </span>
   );
 }
 
@@ -207,11 +228,19 @@ export function FindingEvidence({
             </div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
               <dt className="text-gray-400">Status</dt>
-              <dd>{observation.status ?? "Unknown"}</dd>
+              <dd><ObservationStatus observation={observation} /></dd>
               <dt className="text-gray-400">First seen</dt>
               <dd><ObservationTime value={observation.firstSeen} /></dd>
               <dt className="text-gray-400">Last seen</dt>
               <dd><ObservationTime value={observation.lastSeen} /></dd>
+              {(observation.status === "resolved" || observation.resolvedAt) && (
+                <>
+                  <dt className="text-gray-400">
+                    {observation.status === "resolved" ? "Resolved" : "Previously resolved"}
+                  </dt>
+                  <dd><ObservationTime value={observation.resolvedAt} /></dd>
+                </>
+              )}
               <dt className="text-gray-400">Confidence</dt>
               <dd>
                 {observation.confidence === undefined

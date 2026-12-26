@@ -61,6 +61,7 @@ This document provides a complete index of all documentation files in the Sirius
 - [ADR.003-entitlement-model.md](dev/architecture/ADR.003-entitlement-model.md) - Capability-based entitlements and signed offline licenses
 - [ADR.004-extension-contracts.md](dev/architecture/ADR.004-extension-contracts.md) - Public API, UI, event, and engine extension contracts
 - [scoped-ingestion.md](dev/extensions/scoped-ingestion.md) - Scoped host ingestion extension: mounting contract and authorization rules
+- [README.finding-resolution.md](dev/architecture/README.finding-resolution.md) - When a stored finding becomes resolved or active again, and what the API returns
 - [README.api-openapi-contract.md](dev/architecture/README.api-openapi-contract.md) - Community `/api/v1` OpenAPI contract, route classification, and CI drift checks
 - [ADR.005-versioning-and-release-policy.md](dev/architecture/ADR.005-versioning-and-release-policy.md) - SemVer, Pro/Core compatibility, and digest-pinned releases
 - [ARCHITECTURE.nse-repository-management.md](dev/architecture/ARCHITECTURE.nse-repository-management.md) - NSE repository management architecture

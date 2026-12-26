@@ -8,14 +8,12 @@
 
 import { useMemo } from "react";
 import { api } from "~/utils/api";
-import { normalizeSeverity } from "~/utils/riskScoreCalculator";
-import { normalizeHostFindings } from "~/components/host/hostFindings";
+import { countSeverities, normalizeHostFindings } from "~/components/host/hostFindings";
 import { mergePortSources, onlyOpen } from "~/utils/portInventory";
 import type {
   HostPageData,
   DeduplicatedVulnerability,
   DeduplicatedPort,
-  SeverityCounts,
   HostEditFormData,
 } from "~/components/host/types";
 
@@ -53,39 +51,17 @@ export function useHostData(ip: string | undefined) {
     [hostWithSources?.vulnerability_sources, ip],
   );
 
+  // Counts, scores and the overview describe active findings only.
+  const activeVulnerabilities = useMemo(
+    () => deduplicatedVulnerabilities.filter(({ status }) => status === "active"),
+    [deduplicatedVulnerabilities],
+  );
+
   // ── Severity counts ─────────────────────────────────────────────────────
-  const severityCounts = useMemo<SeverityCounts>(() => {
-    const counts: SeverityCounts = {
-      critical: 0,
-      high: 0,
-      medium: 0,
-      low: 0,
-      informational: 0,
-    };
-
-    deduplicatedVulnerabilities.forEach((vuln) => {
-      const severity = normalizeSeverity(vuln.severity);
-      switch (severity) {
-        case "critical":
-          counts.critical++;
-          break;
-        case "high":
-          counts.high++;
-          break;
-        case "medium":
-          counts.medium++;
-          break;
-        case "low":
-          counts.low++;
-          break;
-        default:
-          counts.informational++;
-          break;
-      }
-    });
-
-    return counts;
-  }, [deduplicatedVulnerabilities]);
+  const severityCounts = useMemo(
+    () => countSeverities(activeVulnerabilities),
+    [activeVulnerabilities],
+  );
 
   // ── Assemble HostPageData ───────────────────────────────────────────────
   const hostData = useMemo<HostPageData | null>(() => {
@@ -101,14 +77,14 @@ export function useHostData(ip: string | undefined) {
       createdAt: hostWithSources.CreatedAt,
       updatedAt: hostWithSources.UpdatedAt,
       sources: hostWithSources.sources,
-      vulnerabilities: deduplicatedVulnerabilities,
+      vulnerabilities: activeVulnerabilities,
       ports: deduplicatedPorts,
       severityCounts,
-      vulnerabilityCount: deduplicatedVulnerabilities.length,
+      vulnerabilityCount: activeVulnerabilities.length,
       portCount: onlyOpen(deduplicatedPorts).length,
       notes: hostWithSources.Notes,
     };
-  }, [hostWithSources, deduplicatedVulnerabilities, deduplicatedPorts, severityCounts]);
+  }, [hostWithSources, activeVulnerabilities, deduplicatedPorts, severityCounts]);
 
   // ── Edit form data ──────────────────────────────────────────────────────
   const editFormData = useMemo<HostEditFormData | undefined>(() => {
@@ -130,11 +106,11 @@ export function useHostData(ip: string | undefined) {
   return {
     /** Assembled host page data — null while loading */
     hostData,
-    /** Deduplicated vulnerabilities for table display */
+    /** Deduplicated vulnerabilities of every status, for the findings table */
     vulnerabilities: deduplicatedVulnerabilities,
     /** Deduplicated ports */
     ports: deduplicatedPorts,
-    /** Severity breakdown */
+    /** Severity breakdown of active vulnerabilities */
     severityCounts,
     /** Pre-formatted data for the edit form */
     editFormData,

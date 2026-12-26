@@ -40,8 +40,10 @@ test("keeps the newest observation and independent status for each source", () =
       service_info: "https",
     }),
     row({ source: "agent-fixture", status: "active", confidence: 0 }),
-    row({ confidence: 1, port: 80 }),
-    row({ source_version: "undated", last_seen: zeroTime }),
+    // Among copies with the same status the latest wins. Conflicting copies
+    // have a separate regression test below: an active observation wins.
+    row({ status: "resolved", confidence: 1, port: 80 }),
+    row({ status: "resolved", source_version: "undated", last_seen: zeroTime }),
     row({ VID: "FIXTURE-2" }),
   ];
   const findings = normalizeHostFindings(input, "192.0.2.1");
@@ -271,6 +273,18 @@ void test("reads only valid endpoints and never guesses a protocol", () => {
   assert.equal(readEndpoint({ endpoint_protocol: "quic", endpoint_port: 443 })?.label, "port 443");
   for (const endpoint_port of [0, -1, 65536, 1.5, Number.NaN, undefined]) {
     assert.equal(readEndpoint({ endpoint_protocol: "tcp", endpoint_port }), undefined);
+  }
+});
+
+void test("a newer resolved copy of an observation does not hide an active one", () => {
+  const resolved = row({ status: "resolved", last_seen: later, Description: "resolved copy" });
+  const active = row({ status: "active", last_seen: earlier, Description: "active copy" });
+  for (const rows of [[resolved, active], [active, resolved]]) {
+    const [finding] = normalizeHostFindings(rows);
+    assert.equal(finding?.observations.length, 1);
+    assert.equal(finding?.status, "active");
+    assert.equal(finding?.description, "active copy");
+    assert.equal(finding?.observations[0]?.status, "active");
   }
 });
 

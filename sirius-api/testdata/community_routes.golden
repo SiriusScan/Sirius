@@ -11,6 +11,7 @@ GET	/host/:id/sources
 GET	/host/:id/history
 GET	/host/:id/vulnerability/:vulnId/history
 GET	/vulnerability/:id/sources
+GET	/vulnerability/:id/hosts
 GET	/health
 GET	/api/v1/system/health
 GET	/api/v1/test

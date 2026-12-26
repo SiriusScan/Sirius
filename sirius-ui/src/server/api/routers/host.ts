@@ -347,6 +347,9 @@ export type VulnerabilityWithSource = {
   source_version: string;
   first_seen: string;
   last_seen: string;
+  /** Kept when the finding is reopened. Absent when unset and from older APIs. */
+  resolved_at?: string | null;
+  reopened_at?: string | null;
   status: string;
   confidence: number;
   port?: number;

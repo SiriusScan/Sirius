@@ -74,8 +74,8 @@ export const HostHeader: React.FC<HostHeaderProps> = ({ host, onEdit }) => {
               }`}
             >
               {host.vulnerabilityCount === 0
-                ? "No recorded findings"
-                : `${host.vulnerabilityCount} findings`}
+                ? "No active findings"
+                : `${host.vulnerabilityCount} active finding${host.vulnerabilityCount === 1 ? "" : "s"}`}
             </span>
 
             {/* Port count */}

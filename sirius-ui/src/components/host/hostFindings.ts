@@ -1,10 +1,12 @@
-import { riskScoreToSeverity } from "~/utils/riskScoreCalculator";
+import { readFindingStatus, summarizeObservations } from "~/utils/findingStatus";
+import { normalizeSeverity, riskScoreToSeverity } from "~/utils/riskScoreCalculator";
 import { readScribeFindingDetails } from "~/utils/scribeModules";
 import type {
   DeduplicatedVulnerability,
   HostFindingEndpoint,
   HostFindingObservation,
   HostFindingSnapshot,
+  SeverityCounts,
   SeverityLevel,
   VulnerabilityWithSource,
 } from "./types";
@@ -136,6 +138,8 @@ export function normalizeHostFindings(
     row: VulnerabilityWithSource;
   };
   const findings = new Map<string, Map<string, Observation>>();
+  // Every row counts for the status and severity, also one that a newer row replaces below.
+  const allObservations = new Map<string, Observation[]>();
 
   for (const [index, row] of (rows ?? []).entries()) {
     const id = row.VID?.trim();
@@ -152,6 +156,8 @@ export function normalizeHostFindings(
       version: row.source_version?.trim() || undefined,
       firstSeen: observedTimestamp(row.first_seen),
       lastSeen: observedTimestamp(row.last_seen),
+      resolvedAt: observedTimestamp(row.resolved_at),
+      reopenedAt: observedTimestamp(row.reopened_at),
       status: row.status?.trim() || undefined,
       confidence:
         Number.isFinite(confidence) && confidence >= 0 && confidence <= 1
@@ -167,6 +173,7 @@ export function normalizeHostFindings(
       snapshot: readSnapshot(row.finding, source),
     };
 
+    allObservations.set(id, [...(allObservations.get(id) ?? []), { evidence, row }]);
     const byObservation = findings.get(id) ?? new Map<string, Observation>();
     const existing = byObservation.get(key);
     if (!existing || newestFirst(evidence, existing.evidence) < 0) {
@@ -180,13 +187,19 @@ export function normalizeHostFindings(
     const ordered = Array.from(byObservation.values()).sort((a, b) =>
       newestFirst(a.evidence, b.evidence),
     );
-    const latest = ordered[0]?.row;
+    const all = (allObservations.get(cve) ?? []).sort((a, b) =>
+      newestFirst(a.evidence, b.evidence),
+    );
+    const latest = (
+      all.find(({ evidence }) => readFindingStatus(evidence.status) === "active") ?? ordered[0]
+    )?.row;
     if (!latest) continue;
 
     const observations = ordered.map(({ evidence }) => evidence);
     const riskScore = latest.RiskScore;
     normalized.push({
       cve,
+      ...summarizeObservations(all.map(({ evidence }) => evidence)),
       severity: severityLabels[riskScoreToSeverity(riskScore)] ?? "INFORMATIONAL",
       description: latest.Description || "No description available",
       title: latest.Title || undefined,
@@ -201,4 +214,15 @@ export function normalizeHostFindings(
     });
   }
   return normalized;
+}
+
+export function countSeverities(
+  findings: readonly Pick<DeduplicatedVulnerability, "severity">[],
+): SeverityCounts {
+  const counts: SeverityCounts = { critical: 0, high: 0, medium: 0, low: 0, informational: 0 };
+  for (const { severity } of findings) {
+    const level = normalizeSeverity(severity);
+    counts[level === "info" ? "informational" : level]++;
+  }
+  return counts;
 }

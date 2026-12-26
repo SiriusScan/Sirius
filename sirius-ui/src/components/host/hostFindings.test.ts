@@ -273,3 +273,14 @@ void test("reads only valid endpoints and never guesses a protocol", () => {
     assert.equal(readEndpoint({ endpoint_protocol: "tcp", endpoint_port }), undefined);
   }
 });
+
+void test("a newer resolved copy of an observation does not hide an active one", () => {
+  const resolved = row({ status: "resolved", last_seen: later, Description: "resolved copy" });
+  const active = row({ status: "active", last_seen: earlier, Description: "active copy" });
+  for (const rows of [[resolved, active], [active, resolved]]) {
+    const [finding] = normalizeHostFindings(rows);
+    assert.equal(finding?.observations.length, 1);
+    assert.equal(finding?.status, "active");
+    assert.equal(finding?.description, "active copy");
+  }
+});

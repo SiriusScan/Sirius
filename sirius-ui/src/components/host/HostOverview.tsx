@@ -177,7 +177,7 @@ export const HostOverview: React.FC<HostOverviewProps> = ({
           ══════════════════════════════════════════════════════════════════ */}
       <div className="grid gap-6 md:grid-cols-3">
         <DashboardHeroCard
-          title="Recorded Findings"
+          title="Active Findings"
           value={host.vulnerabilityCount}
           icon={Target}
           subtitle={
@@ -233,7 +233,7 @@ export const HostOverview: React.FC<HostOverviewProps> = ({
           title="Observed Risk Score"
           value={host.vulnerabilityCount ? riskScore.toFixed(1) : "Unknown"}
           icon={Shield}
-          subtitle={host.vulnerabilityCount ? riskLabel : "No recorded findings"}
+          subtitle={host.vulnerabilityCount ? riskLabel : "No active findings"}
           variant={getRiskVariant(riskScore)}
         />
       </div>
@@ -260,7 +260,7 @@ export const HostOverview: React.FC<HostOverviewProps> = ({
               <div className="flex items-center gap-2 py-4">
                 <Shield className="h-5 w-5 text-gray-500" />
                 <span className="text-sm text-gray-400">
-                  No findings recorded. Assessment coverage is unknown.
+                  No active findings. Assessment coverage is unknown.
                 </span>
               </div>
             )}
@@ -327,7 +327,7 @@ export const HostOverview: React.FC<HostOverviewProps> = ({
               <div className="flex items-center gap-2 px-6 py-6">
                 <Shield className="h-4 w-4 text-gray-500" />
                 <span className="text-sm text-gray-400">
-                  No recorded findings to display
+                  No active findings to display
                 </span>
               </div>
             )}

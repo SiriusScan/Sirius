@@ -1,4 +1,5 @@
 import { createTimeoutMonitor } from "../shared/queueTimeouts";
+import { QueueNameSchema } from "../shared/browserQueues";
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { z } from "zod";
@@ -6,19 +7,6 @@ import amqp, { type Connection, type Channel } from "amqplib";
 
 export const RABBITMQ_URL =
   process.env.RABBITMQ_URL || "amqp://guest:guest@sirius-rabbitmq:5672/";
-
-const ALLOWED_QUEUES = [
-  "scan",
-  "scan_control",
-  "agent_commands",
-  "agent_response",
-  "terminal",
-  "terminal_response",
-  "engine.commands",
-  "admin_commands",
-] as const;
-
-const QueueNameSchema = z.enum(ALLOWED_QUEUES);
 
 export const QUEUE_OPTIONS = {
   durable: false,

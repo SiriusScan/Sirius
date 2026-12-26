@@ -682,7 +682,10 @@ agent_response.rpc.<correlationId>
   └─ Consumer: the UI server request that declared the queue
 ```
 
-Upgrade the engine before the UI. Older callers can still use `agent_response`.
+Upgrade the engine before the UI. Agent terminal output requires an engine
+that returns `commandId`. Older engines can run the command but the UI withholds
+the result because matching identical commands by text can mix up users.
+Older callers can still use `agent_response`.
 The UI requires private replies and checks the correlation ID before accepting a
 response. A timeout after dispatch leaves command execution uncertain. Check the
 target before repeating a command with side effects.

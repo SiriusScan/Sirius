@@ -61,18 +61,17 @@ test("terminal and agent requests read only their own replies", async (t) => {
     assert.deepEqual(result, { success: true, output: "mine" });
   });
 
-  await t.test("without a command ID it falls back to agent and timestamp", async () => {
+  await t.test("without a command ID it withholds potentially misattributed output", async () => {
     const broker = useBroker();
     broker.onPublish = (message) => {
       const timestamp = String(message.body.timestamp);
       stored.set(`cmd:response:${agentId}:${agentId}:${timestamp}`, completed("older server"));
       broker.replyTo(message, { success: true });
     };
-    const result = await caller.terminal.executeCommand({
+    await assert.rejects(caller.terminal.executeCommand({
       command: "whoami",
       target: { type: "agent", id: agentId },
-    });
-    assert.deepEqual(result, { success: true, output: "older server" });
+    }), { code: "PRECONDITION_FAILED" });
   });
 
   await t.test("an agent target needs an ID and a refusal gives its reason", async () => {
@@ -87,7 +86,7 @@ test("terminal and agent requests read only their own replies", async (t) => {
       broker.replyTo(message, { success: false, error: "Agent a1 not connected" });
     await assert.rejects(
       caller.terminal.executeCommand({ command: "whoami", target: { type: "agent", id: "a1" } }),
-      { message: "The command was not run: Agent a1 not connected" }
+      { message: "Agent a1 not connected" }
     );
   });
 
@@ -121,7 +120,7 @@ test("terminal and agent requests read only their own replies", async (t) => {
     timers.enable({ apis: ["setTimeout"] });
     const pending = assert.rejects(
       caller.terminal.executeCommand({ command: "Start-Sleep 60", target: { type: "engine" } }),
-      { message: "Command timed out" }
+      { message: /Check the target before retrying/ }
     );
     await published;
     timers.tick(30_000);

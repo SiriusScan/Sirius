@@ -112,12 +112,18 @@ async function sendAgentCommand(
   if (!ack?.success || ack.error) {
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
-      message: ack?.error
-        ? `The command was not run: ${ack.error}`
-        : "The agent server refused the command",
+      message: ack?.error || "The agent server refused the command",
     });
   }
-  return ack.commandId ?? `${agentId}:${timestamp}`;
+  // Older servers match results by command text. Concurrent identical
+  // commands can therefore return another user's output even on private RPC.
+  if (!ack.commandId) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "The command may have run. Upgrade the agent server to retrieve output safely. Check the target before retrying.",
+    });
+  }
+  return ack.commandId;
 }
 
 const POLL_INTERVAL = 500; // ms
@@ -191,7 +197,7 @@ export const terminalRouter = createTRPCRouter({
         if (!output) {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
-            message: "Command response polling timed out",
+            message: "No command output arrived. Check the target before retrying.",
           });
         }
         // Assume output in Valkey is the final, plain text response
@@ -232,8 +238,8 @@ export const terminalRouter = createTRPCRouter({
         if (error instanceof TRPCError) throw error;
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message: error instanceof AgentRequestError && error.kind === "timeout"
-            ? "Command timed out"
+          message: error instanceof AgentRequestError
+            ? "The command may have run. Check the target before retrying."
             : "Failed to execute command",
         });
       }

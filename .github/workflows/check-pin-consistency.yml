@@ -1,13 +1,17 @@
 name: Check engine pin consistency
 
-# Fails any PR that lets the sirius-engine submodule pins drift between
-# Dockerfile defaults and the CI fallback build-args, or that introduces
-# a floating ref (main / master / branch name) instead of a full SHA or
-# version tag.
+# Fails any PR that lets component pins drift across Dockerfiles,
+# docker-compose.build.yaml, and EVERY CI fallback build-arg occurrence in
+# .github/workflows/ci.yml, or that introduces a floating ref (main / master /
+# branch name) instead of a full SHA or version tag.
 #
 # See:
-#   - sirius-engine/Dockerfile  (ARG ..._COMMIT_SHA defaults)
-#   - .github/workflows/ci.yml  (build-engine / build-api build-args)
+#   - sirius-engine/Dockerfile  (canonical ARG ..._COMMIT_SHA defaults)
+#   - sirius-api/Dockerfile     (GO_API, APP_SYSTEM_MONITOR, APP_ADMINISTRATOR)
+#   - sirius-ui/Dockerfile      (APP_SYSTEM_MONITOR, APP_ADMINISTRATOR)
+#   - sirius-postgres/rabbitmq/valkey/Dockerfile (APP_SYSTEM_MONITOR)
+#   - docker-compose.build.yaml (GO_API_COMMIT_SHA)
+#   - .github/workflows/ci.yml  (build-ui / build-api / build-engine / build-infra)
 #   - documentation/dev/architecture/README.engine-component-pinning.md
 
 on:
@@ -19,10 +23,11 @@ on:
       - "sirius-postgres/Dockerfile"
       - "sirius-rabbitmq/Dockerfile"
       - "sirius-valkey/Dockerfile"
+      - "docker-compose.build.yaml"
       - ".github/workflows/ci.yml"
       - ".github/workflows/check-pin-consistency.yml"
   push:
-    branches: [main]
+    branches: [main, "release/*"]
     paths:
       - "sirius-engine/Dockerfile"
       - "sirius-api/Dockerfile"
@@ -30,6 +35,7 @@ on:
       - "sirius-postgres/Dockerfile"
       - "sirius-rabbitmq/Dockerfile"
       - "sirius-valkey/Dockerfile"
+      - "docker-compose.build.yaml"
       - ".github/workflows/ci.yml"
       - ".github/workflows/check-pin-consistency.yml"
   workflow_dispatch:
@@ -49,9 +55,10 @@ jobs:
 
           DOCKERFILE=sirius-engine/Dockerfile
           CI=.github/workflows/ci.yml
+          BUILD_COMPOSE=docker-compose.build.yaml
 
           # Components managed by the engine pin policy. Each entry is the
-          # ARG/env-var prefix as it appears in both files.
+          # ARG/env-var prefix as it appears in sirius-engine/Dockerfile and ci.yml.
           PINS=(GO_API APP_SCANNER APP_TERMINAL SIRIUS_NSE APP_AGENT APP_SYSTEM_MONITOR APP_ADMINISTRATOR)
 
           # Acceptable pin shape: a full 40-char SHA, OR a vX.Y.Z[-suffix] tag.
@@ -72,56 +79,103 @@ jobs:
           for prefix in "${PINS[@]}"; do
             arg_name="${prefix}_COMMIT_SHA"
 
-            dockerfile_value="$(grep -E "^ARG[[:space:]]+${arg_name}=" "$DOCKERFILE" | head -1 | sed -E "s/^ARG[[:space:]]+${arg_name}=//")"
-
-            # CI fallback lives inside ${{ env.X || 'literal' }}. Pull the literal.
-            ci_value="$(grep -E "${arg_name}=\\\$\\{\\{[[:space:]]*env\\.${arg_name}" "$CI" | head -1 | sed -E "s/.*\\|\\|[[:space:]]*'([^']+)'.*/\\1/")"
-
-            if [ -z "$dockerfile_value" ]; then
-              echo "::error file=${DOCKERFILE}::${arg_name} has no ARG default"
+            mapfile -t df_matches < <(grep -E "^ARG[[:space:]]+${arg_name}=" "$DOCKERFILE" | sed -E "s/^ARG[[:space:]]+${arg_name}=//" || true)
+            if [ "${#df_matches[@]}" -ne 1 ] || [ -z "${df_matches[0]}" ]; then
+              echo "::error file=${DOCKERFILE}::${arg_name} must have exactly one ARG default (found ${#df_matches[@]})"
               fail=1
               continue
             fi
-            if [ -z "$ci_value" ]; then
-              echo "::error file=${CI}::${arg_name} has no CI build-args fallback"
-              fail=1
-              continue
-            fi
+            dockerfile_value="${df_matches[0]}"
 
             if ! shape_ok "$dockerfile_value"; then
               echo "::error file=${DOCKERFILE}::${arg_name}=${dockerfile_value} is a floating ref or malformed pin (require full SHA or vX.Y.Z tag)"
               fail=1
             fi
-            if ! shape_ok "$ci_value"; then
-              echo "::error file=${CI}::${arg_name}=${ci_value} is a floating ref or malformed pin (require full SHA or vX.Y.Z tag)"
+
+            # Verify EVERY occurrence of ${arg_name} fallback in ci.yml (never truncate with head -1).
+            mapfile -t ci_matches < <(grep -nE "^[[:space:]]+${arg_name}=\\\$\\{\\{[[:space:]]*env\\.${arg_name}[[:space:]]*\\|\\|[[:space:]]*'[^']+'[[:space:]]*\\}\\}$" "$CI" || true)
+            if [ "${#ci_matches[@]}" -eq 0 ]; then
+              echo "::error file=${CI}::${arg_name} has no CI build-args fallback"
               fail=1
+              continue
             fi
 
-            if [ "$dockerfile_value" != "$ci_value" ]; then
-              echo "::error::${arg_name} drift: Dockerfile=${dockerfile_value} CI=${ci_value}"
-              fail=1
-            else
-              echo "OK ${arg_name}=${dockerfile_value}"
+            pin_ok=1
+            for match in "${ci_matches[@]}"; do
+              line_no="${match%%:*}"
+              ci_value="$(printf '%s' "$match" | sed -E "s/.*\\|\\|[[:space:]]*'([^']+)'.*/\\1/")"
+              if ! shape_ok "$ci_value"; then
+                echo "::error file=${CI},line=${line_no}::${arg_name}=${ci_value} is a floating ref or malformed pin"
+                fail=1
+                pin_ok=0
+              elif [ "$dockerfile_value" != "$ci_value" ]; then
+                echo "::error file=${CI},line=${line_no}::${arg_name} drift: Dockerfile=${dockerfile_value} CI=${ci_value}"
+                fail=1
+                pin_ok=0
+              fi
+            done
+
+            if [ "$pin_ok" -eq 1 ]; then
+              echo "OK ${arg_name}=${dockerfile_value} (${#ci_matches[@]} CI occurrence(s))"
             fi
           done
 
+          # Enforce APP_SYSTEM_MONITOR_COMMIT_SHA across all 6 Dockerfiles and all 4 CI build jobs.
           monitor_pin="$(sed -n 's/^ARG APP_SYSTEM_MONITOR_COMMIT_SHA=//p' "$DOCKERFILE")"
           for service in sirius-api sirius-ui sirius-postgres sirius-rabbitmq sirius-valkey; do
             service_pin="$(sed -n 's/^ARG APP_SYSTEM_MONITOR_COMMIT_SHA=//p' "$service/Dockerfile")"
             if [ "$monitor_pin" != "$service_pin" ]; then
-              echo "::error file=$service/Dockerfile::Collector pin must match $DOCKERFILE"
+              echo "::error file=$service/Dockerfile::APP_SYSTEM_MONITOR_COMMIT_SHA (${service_pin:-<missing>}) must match $DOCKERFILE (${monitor_pin})"
               fail=1
             fi
           done
-          ci_monitor_lines="$(grep -E '^[[:space:]]+APP_SYSTEM_MONITOR_COMMIT_SHA=' "$CI")"
+          ci_monitor_lines="$(grep -E '^[[:space:]]+APP_SYSTEM_MONITOR_COMMIT_SHA=' "$CI" || true)"
           if [ "$(printf '%s\n' "$ci_monitor_lines" | grep -Fc "'$monitor_pin'")" -ne 4 ] ||
-             [ "$(printf '%s\n' "$ci_monitor_lines" | wc -l)" -ne 4 ]; then
-            echo "::error file=$CI::All four image build jobs must use the same collector pin"
+             [ "$(printf '%s\n' "$ci_monitor_lines" | grep -c .)" -ne 4 ]; then
+            echo "::error file=$CI::All 4 image build jobs (build-ui, build-api, build-engine, build-infra) must use APP_SYSTEM_MONITOR_COMMIT_SHA=${monitor_pin}"
             fail=1
           fi
 
-          # Bonus: forbid `sed -i` blocks against minor-project source in
-          # the engine Dockerfile. Patches must be upstreamed.
+          # Enforce APP_ADMINISTRATOR_COMMIT_SHA across sirius-engine, sirius-api, sirius-ui Dockerfiles and 3 CI jobs.
+          admin_pin="$(sed -n 's/^ARG APP_ADMINISTRATOR_COMMIT_SHA=//p' "$DOCKERFILE")"
+          for service in sirius-api sirius-ui; do
+            service_pin="$(sed -n 's/^ARG APP_ADMINISTRATOR_COMMIT_SHA=//p' "$service/Dockerfile")"
+            if [ "$admin_pin" != "$service_pin" ]; then
+              echo "::error file=$service/Dockerfile::APP_ADMINISTRATOR_COMMIT_SHA (${service_pin:-<missing>}) must match $DOCKERFILE (${admin_pin})"
+              fail=1
+            fi
+            if ! grep -Fq 'git checkout ${APP_ADMINISTRATOR_COMMIT_SHA}' "$service/Dockerfile"; then
+              echo "::error file=$service/Dockerfile::Must checkout \${APP_ADMINISTRATOR_COMMIT_SHA} when building app-administrator"
+              fail=1
+            fi
+          done
+          ci_admin_lines="$(grep -E '^[[:space:]]+APP_ADMINISTRATOR_COMMIT_SHA=' "$CI" || true)"
+          if [ "$(printf '%s\n' "$ci_admin_lines" | grep -Fc "'$admin_pin'")" -ne 3 ] ||
+             [ "$(printf '%s\n' "$ci_admin_lines" | grep -c .)" -ne 3 ]; then
+            echo "::error file=$CI::All 3 administrator-bearing jobs (build-ui, build-api, build-engine) must use APP_ADMINISTRATOR_COMMIT_SHA=${admin_pin}"
+            fail=1
+          fi
+
+          # Enforce GO_API_COMMIT_SHA across sirius-engine, sirius-api, docker-compose.build.yaml, and 2 CI jobs.
+          go_api_pin="$(sed -n 's/^ARG GO_API_COMMIT_SHA=//p' "$DOCKERFILE")"
+          api_df_go_api_pin="$(sed -n 's/^ARG GO_API_COMMIT_SHA=//p' sirius-api/Dockerfile)"
+          if [ "$go_api_pin" != "$api_df_go_api_pin" ]; then
+            echo "::error file=sirius-api/Dockerfile::GO_API_COMMIT_SHA (${api_df_go_api_pin:-<missing>}) must match $DOCKERFILE (${go_api_pin})"
+            fail=1
+          fi
+          compose_go_api_pin="$(sed -nE 's/^[[:space:]]+GO_API_COMMIT_SHA:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' "$BUILD_COMPOSE")"
+          if [ "$go_api_pin" != "$compose_go_api_pin" ]; then
+            echo "::error file=${BUILD_COMPOSE}::GO_API_COMMIT_SHA (${compose_go_api_pin:-<missing>}) must match $DOCKERFILE (${go_api_pin})"
+            fail=1
+          fi
+          ci_go_api_lines="$(grep -E '^[[:space:]]+GO_API_COMMIT_SHA=' "$CI" || true)"
+          if [ "$(printf '%s\n' "$ci_go_api_lines" | grep -Fc "'$go_api_pin'")" -ne 2 ] ||
+             [ "$(printf '%s\n' "$ci_go_api_lines" | grep -c .)" -ne 2 ]; then
+            echo "::error file=$CI::Both build-api and build-engine must use GO_API_COMMIT_SHA=${go_api_pin}"
+            fail=1
+          fi
+
+          # Forbid inline `sed -i` blocks against minor-project source in the engine Dockerfile.
           if grep -nE "^[[:space:]]*sed[[:space:]]+-i" "$DOCKERFILE"; then
             echo "::error file=${DOCKERFILE}::Inline sed patches against submodule source are forbidden. Upstream the change to the relevant minor-project and bump the pin instead."
             fail=1
@@ -134,4 +188,4 @@ jobs:
           fi
 
           echo ""
-          echo "All engine pins are consistent and well-formed."
+          echo "All component pins are consistent and well-formed across Dockerfiles, Compose, and CI."

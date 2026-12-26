@@ -10,7 +10,8 @@ body:
     attributes:
       value: |
         Use this form when Sirius fails to start or continuously restarts.
-        Include required diagnostics so maintainers can triage without back-and-forth.
+        This issue is public. Remove secrets, private addresses, and personal information before posting.
+        [Report suspected vulnerabilities privately](https://github.com/SiriusScan/Sirius/security/policy).
 
   - type: dropdown
     id: install_mode
@@ -53,12 +54,10 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Relevant Logs (last 100 lines)
-      description: Include logs from `sirius-api`, `sirius-engine`, and `sirius-ui`.
-      placeholder: |
-        docker compose logs --no-color --tail=100 sirius-api sirius-engine sirius-ui
+      label: Supporting details
+      description: Share only a short, redacted log excerpt if safe to publish.
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: expected
@@ -72,6 +71,6 @@ body:
     id: observed
     attributes:
       label: Observed Behavior
-      placeholder: "What happened instead? Include exact errors."
+      placeholder: "What happened instead? Summarize any errors."
     validations:
       required: true

@@ -1,23 +1,60 @@
 # Changelog
 
-All notable changes to SiriusScan will be documented in this file.
+This file covers selected changes to Sirius Scan. See the [release archive](https://github.com/SiriusScan/Sirius/releases)
+and [tag history](https://github.com/SiriusScan/Sirius/tags) for versions without individual entries, including v0.4.1.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.3.1] - Unreleased
+
 ### Added
+- [Upgrade guide for v1.3.1](documentation/UPGRADE-v1.3.1.md) with tested steps from v1.2.10 and v1.3.0 and back to v1.3.0.
 - Runtime module update channel in `sirius-engine` for NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) via startup sync, periodic intervals, and on-demand RabbitMQ `scan_control` `{"action":"sync_modules"}` triggers.
 - Embedded Scribe detection module runtime (`github.com/SiriusScan/scribe`) linked into `app-scanner` for sandboxed, capability-gated Lua modules (`scribe/manifest.json`), storing confirmed findings under source `scribe`.
 - Compose, Swarm, and `.env.production.example` passthrough for `NSE_REPO_URL`, `NSE_REPO_REF`, `NSE_SYNC_INTERVAL`, `NSE_AUTO_UPDATE`, `NSE_BASE_PATH`, `AGENT_TEMPLATE_SYNC_INTERVAL`, and `AGENT_TEMPLATE_AUTO_SYNC` with air-gapped opt-out support.
 - Architecture and operator runbook documentation for the module channel (`documentation/dev/architecture/README.module-channel.md`) and release pin-bump checklist (`documentation/dev/operations/README.module-channel-release.md`).
+
+### Changed
+- PostgreSQL, Valkey and RabbitMQ ports bind to `127.0.0.1` by default. Set `SIRIUS_INFRA_BIND_ADDR` to publish them on another address.
+- RabbitMQ uses a generated login instead of `guest`.
+- The installer creates the agent gRPC TLS certificate and key.
+- The UI login database is stored in the `ui_auth_data` volume, so a changed password survives a replaced container.
+- The Restart button on the System Monitor page is removed because most requests never reached their container.
+- `SIRIUS_NSE_COMMIT_SHA` in `sirius-engine/Dockerfile` now acts as the image-baked fallback/offline baseline rather than the only runtime source of scanner modules when `NSE_AUTO_UPDATE=true`.
+
+### Fixed
+- Dashboard counts load without connected agents, and a slow agent query no longer holds them back.
+- The API answers 404 for unknown hosts. Host pages show stored ports, including IPv6 hosts and ports open on both TCP and UDP.
+- Vulnerability details from the local catalog include the stored references again.
+- System Logs opens without an error and shows the newest entries. The API reports an unavailable log store instead of returning sample lines.
+- Agent templates keep every field when they are saved from the form, and older custom templates can be deleted.
+- A scan with a failed or cancelled part is no longer shown as completed.
+- RabbitMQ applies `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` to existing data on every start and removes `guest`, so upgrades and changed passwords work without deleting the volume. The container is unhealthy until the login works.
+- Valkey keeps the data of releases that saved it to `dump.rdb` only. Turning on append-only persistence no longer starts those volumes empty.
+- Nmap starts in `sirius-engine` when an older Compose file does not grant `NET_ADMIN`.
+- The installer is rebuilt on every run, keeps a `RABBITMQ_URL` for an external broker, keeps operator TLS files also with `--force`, and keeps `IMAGE_TAG` pins of v1.3.1 or later.
+- The installer continues with a warning on file systems that do not store Unix modes or owners, and warns about an agent TLS certificate that is expired, about to expire or does not match its key.
+- The `sirius-engine` healthcheck reports a stopped scanner process.
+- The Swarm stack publishes the API and agent ports, keeps Valkey and RabbitMQ data in named volumes, and stops when a required value is missing.
+- Newly published modules listed in `defaults.json` (NSE) or flagged `enabled_by_default` (`scribe/manifest.json`) now automatically run in built-in scan profiles (including `high-risk`).
+- Unknown script names in scan profiles no longer fail scans.
+- Negated NSE verdicts are no longer stored as confirmed vulnerability findings.
+
+## Historical notes for v1.1.0 through v1.2.10
+
+The following notes appear unchanged in every tag from [v1.1.0](https://github.com/SiriusScan/Sirius/blob/v1.1.0/CHANGELOG.md)
+through [v1.2.10](https://github.com/SiriusScan/Sirius/blob/v1.2.10/CHANGELOG.md).
+They do not identify which version introduced each change.
+
+### Added
 - Installer-first startup workflow under `installer/` with interactive and non-interactive configuration generation.
 - Optional deployment hardening overlays: `docker-compose.secrets.yaml` and `docker-stack.swarm.yaml`.
 - Architecture decision record documenting stateless root key auth model.
 
 ### Changed
-- `SIRIUS_NSE_COMMIT_SHA` in `sirius-engine/Dockerfile` now acts as the image-baked fallback/offline baseline rather than the only runtime source of scanner modules when `NSE_AUTO_UPDATE=true`.
 - Installer startup now uses `docker-compose.installer.yaml` as the canonical entrypoint.
 - Root compose and overlays now require security-critical startup variables (`SIRIUS_API_KEY`, `POSTGRES_PASSWORD`, `NEXTAUTH_SECRET`, `INITIAL_ADMIN_PASSWORD`).
 - UI startup scripts enforce required auth/seed variables before migrations and seeding.
@@ -25,9 +62,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation updated for installer-first setup and stateless root-key lifecycle operations.
 
 ### Fixed
-- Newly published modules listed in `defaults.json` (NSE) or flagged `enabled_by_default` (`scribe/manifest.json`) now automatically run in built-in scan profiles (including `high-risk`).
-- Unknown script names in scan profiles no longer fail scans.
-- Negated NSE verdicts are no longer stored as confirmed vulnerability findings.
 - UI production image build compatibility with stricter secret validation during build stage.
 - Integration test expectation for protected API error handling under API-key middleware.
 

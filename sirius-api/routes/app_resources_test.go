@@ -49,3 +49,24 @@ func TestResourcesRouteRequiresKeyAndReportsStoreOutage(t *testing.T) {
 		response.Body.Close()
 	}
 }
+
+func TestLogsRouteReportsStoreOutage(t *testing.T) {
+	app := fiber.New()
+	(&AppRouteSetter{Monitor: services.NewValkeyMonitorService(nil)}).SetupRoutes(app)
+
+	response, err := app.Test(httptest.NewRequest(fiber.MethodGet, "/api/v1/system/logs", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var payload map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != fiber.StatusServiceUnavailable || payload["error"] == nil {
+		t.Fatalf("status = %d, body = %v, want 503 with an error", response.StatusCode, payload)
+	}
+	if _, ok := payload["logs"]; ok {
+		t.Fatalf("outage returned log lines: %v", payload["logs"])
+	}
+}

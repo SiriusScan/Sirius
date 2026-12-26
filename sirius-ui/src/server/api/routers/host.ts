@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
@@ -16,6 +17,7 @@ import {
   mockEnvironmentSummaryData,
 } from "~/utils/mock/mockHostData";
 import { type SourceCoverageStats } from "~/types/scanTypes";
+import type { PortService } from "~/utils/portInventory";
 
 export type SiriusHost = {
   hid: string;
@@ -31,11 +33,31 @@ export type SiriusHost = {
   users?: User[];
 };
 
-type Port = {
+export type Port = PortService & {
   number: number;
   protocol: string;
   state: string;
+  service_extrainfo?: string;
 };
+
+export function mapHostPorts(ports?: Port[] | null): Port[] {
+  if (!Array.isArray(ports)) return [];
+  return ports.map((port) => ({
+    number: port.number,
+    protocol: port.protocol,
+    state: port.state,
+    ...(port.service_name !== undefined ? { service_name: port.service_name } : {}),
+    ...(port.service_product !== undefined
+      ? { service_product: port.service_product }
+      : {}),
+    ...(port.service_version !== undefined
+      ? { service_version: port.service_version }
+      : {}),
+    ...(port.service_extrainfo !== undefined
+      ? { service_extrainfo: port.service_extrainfo }
+      : {}),
+  }));
+}
 
 type User = {
   id: string;
@@ -77,20 +99,14 @@ export interface EnvironmentTableData {
   groups: string[];
   tags: string[];
   vulnerabilities: Vulnerability[];
+  /** One row per source observation, any state. Use openPorts() to count. */
   ports?: Port[];
 }
 
-function isValidIPv4HostIp(ip: string | undefined): boolean {
-  if (!ip) return false;
-  const trimmed = ip.trim();
-  if (!trimmed || trimmed.includes("/") || trimmed.includes("-")) return false;
-  const octets = trimmed.split(".");
-  if (octets.length !== 4) return false;
-  return octets.every((octet) => {
-    if (!/^\d+$/.test(octet)) return false;
-    const value = Number(octet);
-    return value >= 0 && value <= 255;
-  });
+// Host rows must be concrete addresses. Older versions could store CIDR blocks
+// or ranges as hosts; those are not listed.
+function isHostAddress(ip: string | undefined): boolean {
+  return isIP(ip?.trim() ?? "") !== 0;
 }
 
 export type HostStatistics = {
@@ -344,7 +360,7 @@ export type VulnerabilityWithSource = {
   endpoint_port?: number;
 };
 
-export type PortWithSource = {
+export type PortWithSource = PortService & {
   ID: number;
   Number: number; // The actual port number (22, 80, 443, etc.)
   CreatedAt: string;
@@ -447,7 +463,7 @@ export const hostRouter = createTRPCRouter({
       const response = await httpClient.get<SiriusHost[]>("host/");
       const hostListRaw = response.data;
       if (!hostListRaw || !Array.isArray(hostListRaw)) return [];
-      const hostList = hostListRaw.filter((h) => isValidIPv4HostIp(h.ip));
+      const hostList = hostListRaw.filter((h) => isHostAddress(h.ip));
       if (!hostList || !Array.isArray(hostList)) return [];
       return hostList.map((h) => ({
         ip: h.ip,
@@ -533,7 +549,7 @@ export const hostRouter = createTRPCRouter({
       const response = await httpClient.get<SiriusHost[]>("host/");
       const hostListRaw = response.data;
       const hostList = Array.isArray(hostListRaw)
-        ? hostListRaw.filter((h) => isValidIPv4HostIp(h.ip))
+        ? hostListRaw.filter((h) => isHostAddress(h.ip))
         : [];
 
       // Ensure hostList is an array, default to empty array if null/undefined
@@ -617,7 +633,7 @@ export const hostRouter = createTRPCRouter({
           };
 
           return {
-            hid: host.hid || `host-${host.ip.replace(/\./g, "-")}`, // Ensure we always have an ID
+            hid: host.hid || `host-${host.ip.replace(/[.:]/g, "-")}`, // Ensure we always have an ID
             hostname: host.hostname || "Unknown",
             ip: host.ip || "0.0.0.0",
             os: host.os || "Unknown",
@@ -629,6 +645,7 @@ export const hostRouter = createTRPCRouter({
             tags: host.tags || [],
             // Make sure we have properly structured Vulnerability objects
             vulnerabilities: host.vulnerabilities || [],
+            ports: mapHostPorts(host.ports),
           };
         }
       );
@@ -646,7 +663,7 @@ export const hostRouter = createTRPCRouter({
       const response = await httpClient.get<SiriusHost[]>("host/");
       const hostListRaw = response.data;
       const hostList = Array.isArray(hostListRaw)
-        ? hostListRaw.filter((h) => isValidIPv4HostIp(h.ip))
+        ? hostListRaw.filter((h) => isHostAddress(h.ip))
         : [];
 
       // Ensure hostList is an array, default to empty array if null/undefined
@@ -668,7 +685,7 @@ export const hostRouter = createTRPCRouter({
         .filter((host) => !!host) // Filter out null hosts
         .map((host) => {
           return {
-            hid: host.hid || `host-${host.ip.replace(/\./g, "-")}`, // Ensure we always have an ID
+            hid: host.hid || `host-${host.ip.replace(/[.:]/g, "-")}`, // Ensure we always have an ID
             hostname: host.hostname || "Unknown",
             ip: host.ip || "0.0.0.0",
             os: host.os ?? "unknown",
@@ -678,6 +695,7 @@ export const hostRouter = createTRPCRouter({
             vulnerabilities: host.vulnerabilities
               ? [...host.vulnerabilities]
               : [],
+            ports: mapHostPorts(host.ports),
           };
         });
 
@@ -688,9 +706,11 @@ export const hostRouter = createTRPCRouter({
         return [];
       }
     } catch (error) {
-      // Handle the error accordingly
-      console.error("Error fetching hosts:", error);
-      return [];
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Unable to load hosts.",
+        cause: error,
+      });
     }
   }),
 
@@ -823,21 +843,6 @@ export const hostRouter = createTRPCRouter({
         return response.data;
       } catch (error) {
         console.error("Error fetching enhanced host data:", error);
-        return null;
-      }
-    }),
-
-  // Get host system fingerprint data
-  getHostSystemFingerprint: protectedProcedure
-    .input(z.object({ ip: z.string() }))
-    .query(async ({ input }) => {
-      const { ip } = input;
-      const ipSegment = encodePathSegment(ip, "host IP");
-      try {
-        const response = await httpClient.get(`host/${ipSegment}/fingerprint`);
-        return response.data;
-      } catch (error) {
-        console.error("Error fetching host system fingerprint:", error);
         return null;
       }
     }),

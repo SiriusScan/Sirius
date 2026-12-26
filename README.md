@@ -8,13 +8,9 @@
 
 ![Sirius Scan Dashboard](/documentation/dash-dark.gif)
 
-Sirius is an open-source vulnerability scanner with automated discovery, CVE-based detection, and a modern web UI. Clone the repository, configure the agent TLS certificate, and start scanning.
+Sirius is an open-source vulnerability scanner with automated discovery, CVE-based detection, and a modern web UI. Clone the repository, run the installer, and start scanning.
 
 ## Quick Start
-
-Before starting the stack, provision the agent server certificate and key as
-described in [Agent gRPC TLS configuration](documentation/GRPC-TLS.md). The
-installer does not create them.
 
 ```bash
 git clone https://github.com/SiriusScan/Sirius.git
@@ -27,12 +23,14 @@ Open **http://localhost:3000** and log in:
 
 | | |
 |---|---|
-| **Email** | `admin@example.com` |
-| **Password** | printed by the installer (look for `INITIAL_ADMIN_PASSWORD` in the output) |
+| **Username** | `admin` |
+| **Password** | printed by the installer (look for `INITIAL_ADMIN_PASSWORD` in the output or `.env`) |
 
-All six services start automatically once their required configuration is present. The installer generates application secrets on first run and is safe to re-run.
+On first run, `sirius-installer` creates `.env`, writes the internal service key to `./secrets/sirius_api_key.txt`, generates non-guest RabbitMQ credentials, and auto-provisions a self-signed agent gRPC TLS certificate and key under `./secrets/grpc-server.{crt,key}`. It restores host ownership on `.env` (`0600`) and sets group `1001` permissions on `./secrets/*` (`0640` for keys/secrets, `0644` for the public cert) so all non-root containers can read them. To supply your own CA-signed gRPC TLS certificate and key, set `GRPC_TLS_CERT_HOST_PATH` and `GRPC_TLS_KEY_HOST_PATH` as described in [Agent gRPC TLS configuration](documentation/GRPC-TLS.md).
 
-By default the installer leaves `IMAGE_TAG` unset, so Compose pulls **`latest`** from GHCR. To pin a release (for example `v1.0.0` in `.env`), only do so after that tag exists for **all six** container images; verify with `bash scripts/verify-ghcr-public-access.sh v1.0.0` from a shell that is not logged in to `ghcr.io`.
+All six long-running services start automatically once the one-shot `sirius-migrate` service applies core database schema migrations and exits. The installer is idempotent and safe to re-run.
+
+By default the installer leaves `IMAGE_TAG` unset, so Compose pulls **`latest`** from GHCR. To pin a release (for example `v1.3.1` in `.env`), only do so after that tag exists for **all six** container images; verify with `bash scripts/verify-ghcr-public-access.sh v1.3.1` from a shell that is not logged in to `ghcr.io`. These Compose files need images of `v1.3.1` or newer.
 
 > **Requirements:** Docker Engine 20.10+ with Compose V2, 4 GB RAM, 10 GB disk. Works on Linux, macOS, and Windows (WSL2).
 
@@ -73,12 +71,12 @@ docker compose up -d --force-recreate
 ## Verify Installation
 
 ```bash
-docker compose ps                    # all 6 services should show "healthy" or "running"
-curl http://localhost:3000            # UI responds
-curl http://localhost:9001/health     # API responds
+docker compose ps                    # all 6 long-running services should show "healthy" or "running" (sirius-migrate exits 0 after applying migrations)
+curl http://localhost:3000           # UI responds
+curl http://localhost:9001/health    # API responds
 ```
 
-Expected services: `sirius-ui` (3000), `sirius-api` (9001), `sirius-engine` (5174, 50051), `sirius-postgres` (5432), `sirius-rabbitmq` (5672, 15672), `sirius-valkey` (6379).
+Expected services: `sirius-ui` (3000), `sirius-api` (9001), `sirius-engine` (50051), `sirius-migrate` (one-shot schema migrator, exits 0), `sirius-postgres` (`127.0.0.1:5432`), `sirius-rabbitmq` (`127.0.0.1:5672`, `127.0.0.1:15672`), `sirius-valkey` (`127.0.0.1:6379`).
 
 ## Architecture
 
@@ -90,7 +88,7 @@ graph TD
     end
 
     subgraph core [Core Services]
-        API["Sirius API (Go/Gin)"]
+        API["Sirius API (Go/Fiber v2)"]
         Engine["Sirius Engine"]
     end
 
@@ -101,7 +99,7 @@ graph TD
     end
 
     UI -->|"HTTP/WebSocket"| API
-    CLI -->|"gRPC"| Engine
+    CLI -->|"gRPC (TLS)"| Engine
     API -->|"AMQP publish"| MQ
     MQ -->|"Queue consume"| Engine
     API -->|"SQL read/write"| DB
@@ -112,12 +110,13 @@ graph TD
 
 | Service | Technology | Ports | Purpose |
 |---------|-----------|-------|---------|
-| **sirius-ui** | Next.js 14, React, Tailwind | 3000 | Web interface |
-| **sirius-api** | Go, Gin | 9001 | REST API and business logic |
-| **sirius-engine** | Go + embedded gRPC agent | 5174, 50051 | Scanner, terminal, agent services |
-| **sirius-postgres** | PostgreSQL 15 | 5432 | Vulnerability and scan data |
-| **sirius-rabbitmq** | RabbitMQ | 5672, 15672 | Inter-service messaging |
-| **sirius-valkey** | Valkey (Redis-compatible) | 6379 | Cache and session data |
+| **sirius-ui** | Next.js 13, React, Tailwind | 3000 | Web interface |
+| **sirius-api** | Go, Fiber v2 | 9001 | REST API and business logic |
+| **sirius-engine** | Go + embedded gRPC agent | 50051 | Scanner, terminal, agent services |
+| **sirius-migrate** | Go (one-shot from `sirius-api` image) | — | Applies core PostgreSQL schema migrations before API/engine start |
+| **sirius-postgres** | PostgreSQL 15 | 127.0.0.1:5432 | Vulnerability and scan data |
+| **sirius-rabbitmq** | RabbitMQ | 127.0.0.1:5672, 127.0.0.1:15672 | Inter-service messaging |
+| **sirius-valkey** | Valkey (Redis-compatible) | 127.0.0.1:6379 | Cache and session data |
 
 ## Interface
 
@@ -131,11 +130,12 @@ graph TD
 
 ## API
 
-Sirius exposes REST endpoints on port 9001, protected by the **internal service API key**. Prefer the Docker secret file (`SIRIUS_API_KEY_FILE`, default `/run/secrets/sirius_api_key`); `SIRIUS_API_KEY` remains a supported env fallback. The installer writes `./secrets/sirius_api_key.txt` (mode **0644** so non-root app UIDs can read the bind-mounted secret) and configures both.
+Sirius exposes REST endpoints on port 9001, protected by the **internal service API key**. All services load this key strictly from the mounted Docker secret file configured by `SIRIUS_API_KEY_FILE` (default `/run/secrets/sirius_api_key`, mounted from `./secrets/sirius_api_key.txt`); do not pass `SIRIUS_API_KEY` as a plaintext environment variable. When run via `docker-compose.installer.yaml`, the installer writes `./secrets/sirius_api_key.txt` owned by `hostUID:1001` with mode **0640** so non-root app containers (GID `1001`) can read it with no world-read access.
 
 ```bash
-curl http://localhost:9001/health -H "X-API-Key: $SIRIUS_API_KEY"
-curl http://localhost:9001/api/v1/scan/get/all -H "X-API-Key: $SIRIUS_API_KEY"
+API_KEY=$(cat secrets/sirius_api_key.txt)
+curl http://localhost:9001/health
+curl http://localhost:9001/host/ -H "X-API-Key: $API_KEY"
 ```
 
 Full API docs: [REST API Reference](https://sirius.opensecurity.com/docs/api/rest/authentication)
@@ -144,13 +144,15 @@ Full API docs: [REST API Reference](https://sirius.opensecurity.com/docs/api/res
 
 For production deployments:
 
-1. **Rotate secrets** -- run the installer with `--force` to regenerate all credentials
-2. **Restrict ports** -- only expose port 3000 (UI); keep 5432, 6379, 5672 internal
-3. **Use a reverse proxy** -- put nginx or Traefik in front with TLS
-4. **Keep images updated** -- `docker compose pull && docker compose up -d`
+1. **Rotate secrets** -- run the installer with `--force` to regenerate all credentials and self-signed TLS certs (the password of an existing UI login is not changed)
+2. **Use CA-signed gRPC TLS certificates** -- replace the auto-generated `./secrets/grpc-server.{crt,key}` via `GRPC_TLS_CERT_HOST_PATH` and `GRPC_TLS_KEY_HOST_PATH` (see [Agent gRPC TLS configuration](documentation/GRPC-TLS.md))
+3. **Restrict ports** -- infrastructure ports (`5432`, `6379`, `5672`, `15672`) bind to `127.0.0.1` by default (`SIRIUS_INFRA_BIND_ADDR`); expose only port 3000 (UI) through a firewall or reverse proxy
+4. **Use a reverse proxy** -- put nginx or Traefik in front with TLS and update `NEXTAUTH_URL` (the installer aligns `CORS_ALLOWED_ORIGINS` automatically)
+5. **Keep images updated** -- `docker compose pull && docker compose up -d`
 
 ### Updating Sirius and Detection Modules
 
+- **From v1.2.10 or v1.3.0 to v1.3.1**: Follow the [v1.3.1 upgrade guide](./documentation/UPGRADE-v1.3.1.md). It keeps your data and moves RabbitMQ to its own login.
 - **Container images**: Run `docker compose pull && docker compose up -d` (or include `-f docker-compose.prod.yaml` for production deployments) to pull updated `:latest` images. Older installations must pull an updated image to gain the runtime module channel and embedded Scribe runtime.
 - **Detection modules at runtime**: Current `sirius-engine` images automatically fetch NSE scripts, Scribe modules (`SiriusScan/sirius-scripts`), and agent templates (`SiriusScan/sirius-agent-modules`) at startup, periodically (every `1h` by default), and on demand via **Sync modules now** in the UI. The build-time `SIRIUS_NSE_COMMIT_SHA` pin serves as the image-baked fallback and offline baseline rather than the sole source of modules.
 - **Air-gapped installs**: Set `NSE_AUTO_UPDATE=false` and `AGENT_TEMPLATE_AUTO_SYNC=false` in `.env` to disable outbound module fetches. See [Module Update Channel & Scribe Runtime](./documentation/dev/architecture/README.module-channel.md) for all environment variables, security notes, and the operator runbook.
@@ -185,6 +187,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, coding standards
 - [System Architecture](./documentation/dev/architecture/README.architecture.md)
 - [CI/CD Guide](./documentation/dev/architecture/README.cicd.md)
 - [Operations & Troubleshooting](./documentation/OPERATIONS.md)
+- [Upgrading to v1.3.1](./documentation/UPGRADE-v1.3.1.md)
 
 ## License
 

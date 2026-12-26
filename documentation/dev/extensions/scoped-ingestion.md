@@ -1,3 +1,15 @@
+---
+title: "Scoped host ingestion extension"
+description: "How an extension mounts the scoped host-observation ingestion handler behind its own authenticated boundary."
+template: "TEMPLATE.reference"
+llm_context: "medium"
+categories: ["api", "extensions"]
+tags: ["extensions", "ingestion", "scope", "authorization"]
+related_docs:
+  - "../architecture/ADR.004-extension-contracts.md"
+  - "../architecture/README.api-openapi-contract.md"
+---
+
 # Scoped host ingestion extension
 
 `handlers.ScopedHostIngest` constructs a host-observation ingestion handler. It

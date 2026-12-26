@@ -52,14 +52,6 @@ routes:
   class: public
   note: "Legacy Community product surface outside /api/v1; scheduled for future versioned migration."
 - method: GET
-  path: /host/:ip/sources
-  class: deprecated
-  note: "Alias of GET /host/:id/sources with a differently named path parameter; do not extend."
-- method: GET
-  path: /host/source-coverage
-  class: deprecated
-  note: "Duplicate registration of GET /host/source-coverage; retained only for inventory fidelity."
-- method: GET
   path: /vulnerability/:id/sources
   class: public
   note: "Legacy Community product surface outside /api/v1; scheduled for future versioned migration."

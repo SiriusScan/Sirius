@@ -11,9 +11,9 @@ import (
 )
 
 // APIKeyMiddleware returns a Fiber middleware that validates the X-API-Key
-// header against keys stored in Valkey. Only exact GET /health is allowed
+// header against keys stored in Valkey. Only exact GET/HEAD /health is allowed
 // through without authentication.
-// rootKey is the installer/internal service key (from SIRIUS_API_KEY_FILE or SIRIUS_API_KEY).
+// rootKey is the installer/internal service key (from SIRIUS_API_KEY_FILE).
 func APIKeyMiddleware(kvStore store.KVStore, rootKey string) fiber.Handler {
 	rootKey = strings.TrimSpace(rootKey)
 	return func(c *fiber.Ctx) error {
@@ -56,10 +56,11 @@ func APIKeyMiddleware(kvStore store.KVStore, rootKey string) fiber.Handler {
 }
 
 // isPublicHealthProbe reports the sole unauthenticated Community probe:
-// exact GET /health (with or without a trailing slash). Prefix matches such as
-// /healthz or /health/... and non-GET methods remain authenticated.
+// exact GET or HEAD /health (with or without a trailing slash). Prefix matches
+// such as /healthz or /health/... and other methods remain authenticated.
 func isPublicHealthProbe(c *fiber.Ctx) bool {
-	if c.Method() != fiber.MethodGet {
+	method := c.Method()
+	if method != fiber.MethodGet && method != fiber.MethodHead {
 		return false
 	}
 	path := c.Path()

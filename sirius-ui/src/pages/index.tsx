@@ -9,6 +9,7 @@ import {
   setRememberMe,
   getRememberedUsername,
   isRememberMeEnabled,
+  sanitizeReturnUrl,
 } from "~/utils/auth";
 import { ActiveConstellationV2Loader } from "~/components/loaders";
 
@@ -222,15 +223,8 @@ export const LoginPage: React.FC<LoginPageProps> = () => {
       // Set loading state before navigation
       setIsLoading(true);
 
-      // Check for return URL in query params
-      const returnUrl = router.query.return as string;
-      if (returnUrl && returnUrl !== "/") {
-        // Use router.push for smoother client-side navigation
-        void router.push(decodeURIComponent(returnUrl));
-      } else {
-        // Use router.push instead of window.location.href for smoother transition
-        void router.push("/dashboard");
-      }
+      const destination = sanitizeReturnUrl(router.query.return);
+      void router.push(destination);
     }
   }, [session, status, router.query.return, router]);
 

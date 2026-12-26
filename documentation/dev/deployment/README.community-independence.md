@@ -101,7 +101,8 @@ JSON. Platform coverage is enforced by the release filename slug
 
 The full CI job downloads public `v1.1.0` release assets and the source archive with
 empty `GH_TOKEN` / `GITHUB_TOKEN`, pulls digest refs with an empty `DOCKER_CONFIG`, and
-reuses existing public compose smoke tooling. It does not use private checkouts,
+runs the public Compose smoke script from the release's own source archive, because images,
+Compose files and installer are released together. It does not use private checkouts,
 registry logins, organization secrets, or PATs.
 
 ### Limitations

@@ -81,7 +81,7 @@ export const HostHeader: React.FC<HostHeaderProps> = ({ host, onEdit }) => {
             {/* Port count */}
             {host.portCount > 0 && (
               <span className="rounded-full bg-gray-800/80 px-2 py-0.5 text-[10px] font-medium text-gray-400">
-                {host.portCount} ports
+                {host.portCount} open ports
               </span>
             )}
 

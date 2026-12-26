@@ -3,7 +3,7 @@ title: "Community API OpenAPI Contract"
 description: "Versioned OpenAPI contract, route classification inventory, and CI drift checks for the Sirius Community Fiber API."
 template: "TEMPLATE.reference"
 version: "1.0.0"
-last_updated: "2026-07-31"
+last_updated: "2026-12-24"
 author: "Development Team"
 tags: ["api", "openapi", "contracts", "fiber", "bifurcation"]
 categories: ["architecture", "api"]
@@ -105,15 +105,16 @@ go test . -run 'TestCommunityRouteInventory|TestLiveRouteContractCoverage' -coun
 
 ### Route shadowing policy
 
-Shadow detection mounts route pairs into a real Fiber app. The deprecated
-duplicate `GET /host/source-coverage` (second registration) is allowlisted for
-inventory fidelity; public/internal shadowed routes fail CI.
+Shadow detection mounts route pairs into a real Fiber app. Shadowed
+public/internal routes, including duplicate registrations, fail CI. No Community
+route is currently shadowed: `GET /host/source-coverage` and
+`GET /host/:id/sources` are each registered once.
 
 ## What It Is
 
 ### Classification Model
 
-Every live Community route from the 74-line Fiber inventory is classified:
+Every live Community route from the 73-route Fiber inventory is classified:
 
 | Class | Meaning |
 | --- | --- |
@@ -137,6 +138,14 @@ extra, or reordered entries relative to the live inventory.
 Legacy product routes (`/host`, `/vulnerability`, `/templates`,
 `/api/agent-templates`, `/app`) remain classified but are outside the versioned
 OpenAPI document until a later migration.
+
+### Legacy Host Lookup
+
+`GET /host/{id}` looks up a host by its IPv4 or IPv6 address. A scan's
+`hid` cannot be used here. Both basic and enhanced requests return HTTP 404
+when no host matches. Database failures return HTTP 500. The `sources`,
+`history`, `packages`, `fingerprint` and `software-stats` routes below it
+answer the same way.
 
 ### Legacy Host History
 

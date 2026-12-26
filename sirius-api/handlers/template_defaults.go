@@ -1,8 +1,31 @@
 package handlers
 
 import (
+	"strings"
 	"time"
 )
+
+var reservedSystemTemplateIDs = map[string]struct{}{
+	"high-risk":  {},
+	"all":        {},
+	"quick":      {},
+	"full-scan":  {},
+	"agent-only": {},
+}
+
+func isReservedSystemTemplateID(id string) bool {
+	_, ok := reservedSystemTemplateIDs[strings.ToLower(strings.TrimSpace(id))]
+	return ok
+}
+
+func isCoreScanProfileID(id string) bool {
+	for _, def := range coreAgentScanProfiles(time.Time{}, Template{}) {
+		if def.ID == id {
+			return true
+		}
+	}
+	return false
+}
 
 // mergeMissingCoreScanProfiles appends built-in Network+Agent and Agent-only profiles when
 // ValKey has not been seeded with them (common in production / fresh installs). Stored

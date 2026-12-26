@@ -118,7 +118,7 @@ paths:
       tags: [system]
       operationId: getSystemLogs
       summary: Container log viewer (ops)
-      description: Internal/ops surface. May return real Valkey-backed logs or mock data.
+      description: Internal/ops surface. Returns the newest stored container log entries, most recent first.
       security:
         - ApiKeyAuth: []
       parameters:
@@ -135,7 +135,7 @@ paths:
             default: "100"
       responses:
         '200':
-          description: Log payload (real or mock)
+          description: Log payload
           headers:
             X-Request-ID:
               $ref: '#/components/headers/RequestID'
@@ -148,6 +148,13 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           description: Docker/service failure
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '503':
+          description: Log store unavailable
           content:
             application/json:
               schema:

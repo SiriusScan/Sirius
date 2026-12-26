@@ -10,6 +10,8 @@ body:
     attributes:
       value: |
         Sirius supports Windows via WSL2. Use this form for CRLF, shell script, and path/mount issues.
+        This issue is public. Remove secrets, private addresses, and personal information before posting.
+        [Report suspected vulnerabilities privately](https://github.com/SiriusScan/Sirius/security/policy).
 
   - type: input
     id: windows_version
@@ -43,13 +45,9 @@ body:
   - type: textarea
     id: evidence
     attributes:
-      label: Evidence
-      placeholder: |
-        Include:
-        - exact error text
-        - command output
-        - relevant logs
-        - whether files were cloned in Windows FS or WSL FS
+      label: Error summary
+      description: Summarize what happened without pasting raw logs.
+      placeholder: "Describe the error and whether the files were on the Windows or WSL filesystem."
     validations:
       required: true
 

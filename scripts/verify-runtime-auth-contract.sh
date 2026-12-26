@@ -154,7 +154,7 @@ else
   echo "ℹ️  Skipping custom postgres entrypoint check (not Sirius postgres image)"
 fi
 
-if ! docker exec "$CTR_ENGINE" bash -lc 'for bin in bash curl psql pkill nmap rustscan pwsh; do command -v "$bin" >/dev/null || exit 1; done'; then
+if ! docker exec "$CTR_ENGINE" bash -lc 'for bin in bash curl psql pkill nmap pwsh; do command -v "$bin" >/dev/null || exit 1; done'; then
   echo "❌ sirius-engine runtime binary contract check failed"
   exit 1
 fi
@@ -189,8 +189,14 @@ if [ "$auth_code" -lt 200 ] || [ "$auth_code" -ge 300 ]; then
 fi
 echo "✅ Authenticated API contract check passed (status $auth_code)"
 
-if ! docker exec "$CTR_POSTGRES" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1;" >/dev/null'; then
+# Connect through the container's network address: PostgreSQL trusts its own
+# loopback, so a probe on 127.0.0.1 would pass with any password.
+if ! docker exec "$CTR_POSTGRES" sh -lc 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h "$(hostname -i | cut -d" " -f1)" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1;" >/dev/null'; then
   echo "❌ Postgres runtime credential probe failed"
+  exit 1
+fi
+if docker exec "$CTR_POSTGRES" sh -lc 'PGPASSWORD="not-$POSTGRES_PASSWORD" psql -h "$(hostname -i | cut -d" " -f1)" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1;" >/dev/null 2>&1'; then
+  echo "❌ Postgres accepted a wrong password on its network address"
   exit 1
 fi
 echo "✅ Postgres runtime credential probe passed"

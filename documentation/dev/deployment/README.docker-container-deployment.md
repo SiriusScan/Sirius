@@ -64,7 +64,7 @@ docker compose -f docker-compose.installer.yaml run --rm sirius-installer
 docker compose up -d
 
 # Or specify a version tag
-IMAGE_TAG=v0.4.1 docker compose up -d
+IMAGE_TAG=v1.3.1 docker compose up -d
 
 # Optional: verify the public GHCR contract before pulling
 bash scripts/verify-ghcr-public-access.sh "${IMAGE_TAG:-latest}"
@@ -100,7 +100,7 @@ Images are tagged with the following strategy:
 | -------- | ------------------------ | ----------------------- |
 | `latest` | Latest main branch build | On every push to main   |
 | `beta`   | Beta release candidate   | On main branch pushes   |
-| `v0.4.1` | Version-specific tag     | After the `Publish Release Image Tags` workflow succeeds |
+| `v1.3.1` | Version-specific tag     | After the `Publish Release Image Tags` workflow succeeds |
 | `dev`    | Development builds       | On other branch pushes  |
 | `pr-123` | Pull request builds      | On PR creation/updates  |
 
@@ -144,7 +144,7 @@ Control which images to use with the `IMAGE_TAG` environment variable:
 docker compose up -d
 
 # Use specific version
-IMAGE_TAG=v0.4.1 docker compose up -d
+IMAGE_TAG=v1.3.1 docker compose up -d
 
 # Use beta release
 IMAGE_TAG=beta docker compose up -d
@@ -190,6 +190,8 @@ The `docker-compose.dev.yaml` file overrides the registry images with local buil
    # docker compose -f docker-compose.installer.yaml run --rm sirius-installer --non-interactive --no-print-secrets
    ```
 
+   The installer writes `.env` (owned by your host user, mode `0600`), `./secrets/sirius_api_key.txt`, and self-signed agent gRPC TLS credentials at `./secrets/grpc-server.{crt,key}` (owned `hostUID:1001`, mode `0640` for keys/secrets and `0644` for the public certificate). No `SIRIUS_INSTALLER_UID` override is required. To supply CA-signed gRPC TLS files instead, set `GRPC_TLS_CERT_HOST_PATH` and `GRPC_TLS_KEY_HOST_PATH` (see [Agent gRPC TLS configuration](../../GRPC-TLS.md)).
+
 3. **Deploy services**:
 
    ```bash
@@ -206,7 +208,7 @@ The `docker-compose.dev.yaml` file overrides the registry images with local buil
 5. **Check health**:
    ```bash
    curl http://localhost:9001/health  # API
-   curl http://localhost:3000/api/health  # UI
+   curl http://localhost:3000/        # UI
    ```
 
 ### Maintainer Validation Path
@@ -218,7 +220,7 @@ Use the shared validation script to exercise the same public Compose path that o
 bash scripts/validate-public-compose-path.sh latest
 
 # Validate a published release tag
-bash scripts/validate-public-compose-path.sh v0.4.1
+bash scripts/validate-public-compose-path.sh v1.3.1
 ```
 
 ### Version-Specific Deployment
@@ -227,7 +229,7 @@ Deploy a specific version:
 
 ```bash
 # Set version tag
-export IMAGE_TAG=v0.4.1
+export IMAGE_TAG=v1.3.1
 
 # Confirm the compose-rendered GHCR images are public and readable
 bash scripts/verify-ghcr-public-access.sh "$IMAGE_TAG"
@@ -275,22 +277,39 @@ Example:
 ```bash
 mkdir -p secrets
 printf '%s' "your-postgres-password" > secrets/postgres_password.txt
-printf '%s' "your-service-key" > secrets/sirius_api_key.txt
-chmod 644 secrets/sirius_api_key.txt
+printf '%s\n' "your-service-key" > secrets/sirius_api_key.txt
+sudo chown "$(id -u):1001" secrets secrets/sirius_api_key.txt
+chmod 750 secrets && chmod 640 secrets/sirius_api_key.txt
 printf '%s' "your-nextauth-secret" > secrets/nextauth_secret.txt
 printf '%s' "your-admin-password" > secrets/initial_admin_password.txt
 
 docker compose -f docker-compose.yaml -f docker-compose.secrets.yaml up -d
 ```
 
-`sirius_api_key.txt` should stay **world-readable** (`644`) so bind-mounted `/run/secrets/sirius_api_key` is readable inside **sirius-api** / **sirius-ui** / **sirius-engine** (non-root UIDs).
+`sirius-ui` and `sirius-api` run as non-root **UID/GID `1001:1001`**, `sirius-engine` as `999:1001`. Grant group `1001` read access (`chown :1001` + `chmod 640`) on `secrets/sirius_api_key.txt` and `secrets/grpc-server.key` so containers can read `/run/secrets/*` without making private secrets world-readable. Running `docker compose -f docker-compose.installer.yaml run --rm sirius-installer` configures these permissions automatically.
 
-For Swarm, create the external `postgres_password` secret from a single-line
-file. Use `printf '%s'` to write the password without a line ending. The
-PostgreSQL image and Sirius API remove trailing LF bytes when reading a
-password file. Set the database role password to the same value. The API
-container uses a nonempty `DB_PASSWORD` first, then a nonempty
-`POSTGRES_PASSWORD`, then the mounted file.
+### Docker Swarm
+
+Run the installer first, so that `.env` and `./secrets` exist. Then create the external secrets once, on a manager node:
+
+```bash
+set -a; . ./.env; set +a
+
+printf '%s' "$POSTGRES_PASSWORD" | docker secret create postgres_password -
+docker secret create sirius_api_key secrets/sirius_api_key.txt
+docker secret create grpc_server_cert secrets/grpc-server.crt
+docker secret create grpc_server_key secrets/grpc-server.key
+
+docker stack deploy -c docker-stack.swarm.yaml sirius
+```
+
+`docker stack deploy` does not read `.env`. The first line exports its values to the shell, and is needed again before every later deploy. The command stops if a required value is missing. The shell and Compose read a few characters differently: if a value in `.env` contains `$`, a space, a quote or a backslash, export that one by hand, for example `export INITIAL_ADMIN_PASSWORD='your-password'`.
+
+The stack publishes the UI (3000), the API (9001) and the agent listener (`GRPC_AGENT_PORT`, 50051 by default). PostgreSQL, Valkey and RabbitMQ are reachable inside the stack network only. Their data and the UI login database are in named volumes, which are local to a node. On a swarm with several nodes, pin these services to one node or use a volume driver that all nodes share.
+
+The installer's `--force` does not rotate the database password of a running stack: the services keep using the `postgres_password` secret. To change it, change the role's password in PostgreSQL and replace the secret together.
+
+Use `printf '%s'` for `postgres_password` to write the password without a line ending. The PostgreSQL image and Sirius API remove trailing LF bytes when reading a password file. The API container uses a nonempty `DB_PASSWORD` first, then a nonempty `POSTGRES_PASSWORD`, then the mounted file.
 
 ## Troubleshooting
 
@@ -317,7 +336,7 @@ container uses a nonempty `DB_PASSWORD` first, then a nonempty
 
 - Check current IMAGE_TAG: `echo $IMAGE_TAG`
 - Verify image tags: `docker compose images`
-- Pull specific version: `IMAGE_TAG=v0.4.1 docker compose pull`
+- Pull specific version: `IMAGE_TAG=v1.3.1 docker compose pull`
 - Restart services: `docker compose up -d`
 
 ### Services Not Starting
@@ -346,7 +365,7 @@ container uses a nonempty `DB_PASSWORD` first, then a nonempty
 
 ### Security
 
-- **Use specific version tags** in production (e.g., `v0.4.1`) instead of `latest`
+- **Use specific version tags** in production (e.g., `v1.3.1`) instead of `latest`
 - **Regularly update images** to get security patches
 - **Scan images** for vulnerabilities using Docker security scanning
 - **Use private registries** for sensitive deployments (if needed)
@@ -390,7 +409,7 @@ container uses a nonempty `DB_PASSWORD` first, then a nonempty
 Images are automatically built and pushed by GitHub Actions on:
 
 - Push to `main` branch → `latest` and `beta` tags
-- Manual `Publish Release Image Tags` run → version-specific tag (e.g., `v0.4.1`)
+- Manual `Publish Release Image Tags` run → version-specific tag (e.g., `v1.3.1`)
 - Pull requests → `pr-{number}` tags
 
 ### Deployment Automation

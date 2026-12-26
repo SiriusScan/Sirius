@@ -94,7 +94,7 @@ To improve review speed and quality, every PR should include:
 - Problem statement and scope
 - Why this approach was chosen
 - Risk assessment (what could regress)
-- Test evidence (logs, screenshots, command output)
+- Test evidence with secrets, private addresses, and personal information removed (see [support guidance](./SUPPORT.md#bug-reports))
 - Rollback strategy for operationally sensitive changes
 
 ## Definition of Done

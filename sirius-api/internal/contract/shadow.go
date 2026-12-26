@@ -8,14 +8,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// DeprecatedShadowAllowlist lists METHOD\tPATH entries that may remain shadowed
-// for inventory fidelity. Policy: only exact duplicate registrations already
-// classified deprecated (currently the second GET /host/source-coverage) may be
-// allowlisted. Do not expand this list for new public/internal routes.
-var DeprecatedShadowAllowlist = map[string]string{
-	"GET\t/host/source-coverage": "intentional duplicate registration retained for golden fidelity; first registration remains reachable",
-}
-
 // FindShadowedFixedRoutes reports routes that Fiber would dispatch to an earlier
 // registration instead. Detection mounts pairs into a real Fiber app and probes
 // a concrete path for the later route.
@@ -39,10 +31,6 @@ func FindShadowedFixedRoutes(live []LiveRoute) []string {
 				continue
 			}
 			key := later.Method + "\t" + later.Path
-			if reason, ok := DeprecatedShadowAllowlist[key]; ok {
-				_ = reason
-				continue
-			}
 			findings = append(findings, fmt.Sprintf(
 				"%s shadowed by earlier %s (probe %s)",
 				key,

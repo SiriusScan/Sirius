@@ -23,7 +23,7 @@ func TestLoadAndValidatePublishedContract(t *testing.T) {
 	if err := ValidateContract(live, class, spec); err != nil {
 		t.Fatalf("published contract should validate: %v", err)
 	}
-	const wantRoutes = 75
+	const wantRoutes = 73
 	if got := len(live); got != wantRoutes {
 		t.Fatalf("expected %d golden routes, got %d", wantRoutes, got)
 	}

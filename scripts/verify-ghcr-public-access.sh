@@ -20,11 +20,26 @@ export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-test-postgres-password}"
 export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-test-nextauth-secret}"
 export INITIAL_ADMIN_PASSWORD="${INITIAL_ADMIN_PASSWORD:-test-admin-password}"
 export DATABASE_URL="${DATABASE_URL:-postgresql://postgres:test-postgres-password@sirius-postgres:5432/sirius}"
+export RABBITMQ_DEFAULT_USER="${RABBITMQ_DEFAULT_USER:-sirius}"
+export RABBITMQ_DEFAULT_PASS="${RABBITMQ_DEFAULT_PASS:-test-rabbitmq-password}"
+export RABBITMQ_URL="${RABBITMQ_URL:-amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@sirius-rabbitmq:5672/}"
 export SIRIUS_IMAGE_PULL_POLICY="${SIRIUS_IMAGE_PULL_POLICY:-always}"
 
-if [ ! -f "${PROJECT_ROOT}/secrets/sirius_api_key.txt" ]; then
+CREATED_TEMP_API_KEY=0
+TEMP_API_KEY_PATH="${PROJECT_ROOT}/secrets/sirius_api_key.txt"
+
+cleanup() {
+  if [ "${CREATED_TEMP_API_KEY}" -eq 1 ]; then
+    rm -f "${TEMP_API_KEY_PATH}"
+  fi
+}
+
+trap cleanup EXIT
+
+if [ ! -f "${TEMP_API_KEY_PATH}" ]; then
   mkdir -p "${PROJECT_ROOT}/secrets"
-  printf '%s\n' "${SIRIUS_INTERNAL_API_KEY_TEST_VALUE:-test-api-key}" > "${PROJECT_ROOT}/secrets/sirius_api_key.txt"
+  printf '%s\n' "${SIRIUS_INTERNAL_API_KEY_TEST_VALUE:-test-api-key}" > "${TEMP_API_KEY_PATH}"
+  CREATED_TEMP_API_KEY=1
 fi
 
 anonymous_manifest_check() {

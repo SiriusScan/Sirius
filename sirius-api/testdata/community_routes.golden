@@ -10,8 +10,6 @@ GET	/host/severity/:id
 GET	/host/:id/sources
 GET	/host/:id/history
 GET	/host/:id/vulnerability/:vulnId/history
-GET	/host/:ip/sources
-GET	/host/source-coverage
 GET	/vulnerability/:id/sources
 GET	/health
 GET	/api/v1/system/health

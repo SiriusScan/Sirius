@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SiriusScan/go-api/sirius/store"
@@ -115,7 +117,10 @@ var monitoredContainers = [...]string{
 	"sirius-api", "sirius-ui", "sirius-engine", "sirius-postgres", "sirius-valkey", "sirius-rabbitmq",
 }
 
-const defaultMetricsFreshness = 20 * time.Second
+const (
+	defaultMetricsFreshness = 20 * time.Second
+	logKeyPrefix            = "system:logs:"
+)
 
 // NewValkeyMonitorService uses the API process's already-configured store.
 func NewValkeyMonitorService(kv store.KVStore) *ValkeyMonitorService {
@@ -277,59 +282,51 @@ func (v *ValkeyMonitorService) formatBytePair(first, second *int64) string {
 	return left + " / " + right
 }
 
-// GetDockerLogs retrieves container logs from Valkey
+// GetDockerLogs returns the newest container log entries, most recent first.
 func (v *ValkeyMonitorService) GetDockerLogs(ctx context.Context, containerNameFilter string, lines int) ([]ValkeyContainerLog, []string, error) {
 	if v.valkeyStore == nil {
 		return nil, nil, errors.New("Valkey log store unavailable")
 	}
-	// Get all log keys from Valkey
-	pattern := "system:logs:*"
-	keys, err := v.valkeyStore.ListKeys(ctx, pattern)
+	keys, err := v.valkeyStore.ListKeys(ctx, logKeyPrefix+"*")
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list log keys: %w", err)
 	}
 
-	var logs []ValkeyContainerLog
+	// Keys are system:logs:<container>:<unix nanoseconds>, so the newest entries
+	// can be chosen before any value is read.
+	type logKey struct {
+		key  string
+		time int64
+	}
+	var selected []logKey
+	for _, key := range keys {
+		container, suffix, _ := strings.Cut(strings.TrimPrefix(key, logKeyPrefix), ":")
+		nanos, err := strconv.ParseInt(suffix, 10, 64)
+		if err != nil || (containerNameFilter != "all" && containerNameFilter != container) {
+			continue
+		}
+		selected = append(selected, logKey{key: key, time: nanos})
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].time > selected[j].time })
+
+	logs := []ValkeyContainerLog{}
 	containerNames := []string{"sirius-api", "sirius-ui", "sirius-engine", "sirius-postgres", "sirius-valkey", "sirius-rabbitmq"}
 
-	// Process each log key
-	for _, key := range keys {
+	for _, entry := range selected {
 		if lines > 0 && len(logs) >= lines {
 			break
 		}
 
-		// Get log entry from Valkey
-		response, err := v.valkeyStore.GetValue(ctx, key)
+		response, err := v.valkeyStore.GetValue(ctx, entry.key)
 		if err != nil {
-			continue // Skip invalid entries
+			continue // Entry expired after it was listed
 		}
 
-		// Parse log entry
 		var logEntry ValkeyContainerLog
 		if err := json.Unmarshal([]byte(response.Message.Value), &logEntry); err != nil {
 			continue // Skip invalid JSON
 		}
-
-		// Apply container filter
-		if containerNameFilter != "all" && containerNameFilter != logEntry.ContainerName {
-			continue
-		}
-
 		logs = append(logs, logEntry)
-	}
-
-	// Sort logs by timestamp (most recent first) - simple string comparison for ISO timestamps
-	for i := 0; i < len(logs); i++ {
-		for j := i + 1; j < len(logs); j++ {
-			if logs[i].Timestamp < logs[j].Timestamp {
-				logs[i], logs[j] = logs[j], logs[i]
-			}
-		}
-	}
-
-	// Limit results
-	if lines > 0 && len(logs) > lines {
-		logs = logs[:lines]
 	}
 
 	return logs, containerNames, nil

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -19,19 +20,43 @@ type Options struct {
 	CORSAllowedOrigin string
 }
 
-// templateAuthoritativeKeys are keys whose template definition always wins,
-// even when the user's existing .env has a non-empty value. This exists so
-// that intentional template changes (e.g. clearing IMAGE_TAG so compose can
-// resolve the default `latest` tag) propagate to upgraders. Without this,
-// stale values written by older template versions become permanently sticky
-// because Merge otherwise prefers any non-empty existing value.
-//
-// Only add a key here when the template is the source of truth for it AND
-// shipping a stale legacy value would break upgrades. IMAGE_TAG is the
-// canonical case: v1.0.0's template hard-coded IMAGE_TAG=v1.0.0, which
-// pinned every upgrader to that release until manually edited.
-var templateAuthoritativeKeys = map[string]struct{}{
-	"IMAGE_TAG": {},
+// MinImageTag is the oldest release whose images work with the Compose files in
+// this repository. Older images lack the broker login handling and the
+// persistent UI login database that these files rely on.
+const MinImageTag = "v1.3.1"
+
+// IsOutdatedImageTag reports whether tag pins a release older than MinImageTag.
+// Templates up to v1.0.0 wrote such a pin themselves, and keeping it would leave
+// an upgraded checkout on old images. Newer releases and tags that are not
+// release numbers (latest, sha-..., local builds) are deliberate choices.
+func IsOutdatedImageTag(tag string) bool {
+	have, ok := parseRelease(tag)
+	if !ok {
+		return false
+	}
+	oldest, _ := parseRelease(MinImageTag)
+	for i := range have {
+		if have[i] != oldest[i] {
+			return have[i] < oldest[i]
+		}
+	}
+	return false
+}
+
+func parseRelease(tag string) (out [3]int, ok bool) {
+	core, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(tag), "v"), "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != len(out) {
+		return out, false
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 func Merge(templateVals, existingVals map[string]string, opts Options) map[string]string {
@@ -40,10 +65,8 @@ func Merge(templateVals, existingVals map[string]string, opts Options) map[strin
 		out[k] = v
 	}
 	for k, v := range existingVals {
-		if _, authoritative := templateAuthoritativeKeys[k]; authoritative {
-			if _, definedInTemplate := templateVals[k]; definedInTemplate {
-				continue
-			}
+		if _, inTemplate := templateVals[k]; k == "IMAGE_TAG" && inTemplate && IsOutdatedImageTag(v) {
+			continue
 		}
 		if strings.TrimSpace(v) != "" {
 			out[k] = v
@@ -69,6 +92,10 @@ func EnsureRequired(values map[string]string, opts Options) (map[string]string, 
 		}
 		values["POSTGRES_PASSWORD"] = s
 		generated["POSTGRES_PASSWORD"] = s
+	}
+
+	if err := ensureRabbitMQ(values, generated, opts); err != nil {
+		return nil, nil, err
 	}
 
 	if shouldGenerate(values["NEXTAUTH_SECRET"], opts.Force) {
@@ -105,10 +132,32 @@ func EnsureRequired(values map[string]string, opts Options) (map[string]string, 
 		values["DATABASE_URL"] = BuildDatabaseURL(values)
 	}
 
+	// Default UI SQLite path in persistent named volume (see docker-compose.yaml).
+	if strings.TrimSpace(values["UI_DATABASE_URL"]) == "" {
+		values["UI_DATABASE_URL"] = "file:/app/prisma-data/dev.db"
+	}
+
 	// Default in-container path for Docker Compose secret mount (see docker-compose.yaml).
 	if strings.TrimSpace(values["SIRIUS_API_KEY_FILE"]) == "" {
 		values["SIRIUS_API_KEY_FILE"] = "/run/secrets/sirius_api_key"
 	}
+
+	// Default host paths for auto-generated agent gRPC TLS certificate and key.
+	if strings.TrimSpace(values["GRPC_TLS_CERT_HOST_PATH"]) == "" {
+		values["GRPC_TLS_CERT_HOST_PATH"] = "./secrets/grpc-server.crt"
+	}
+	if strings.TrimSpace(values["GRPC_TLS_KEY_HOST_PATH"]) == "" {
+		values["GRPC_TLS_KEY_HOST_PATH"] = "./secrets/grpc-server.key"
+	}
+
+	// Default infrastructure bind address to loopback so Postgres/Valkey/RabbitMQ
+	// are not exposed on 0.0.0.0 unless explicitly requested.
+	if strings.TrimSpace(values["SIRIUS_INFRA_BIND_ADDR"]) == "" {
+		values["SIRIUS_INFRA_BIND_ADDR"] = "127.0.0.1"
+	}
+
+	// Keep CORS_ALLOWED_ORIGINS aligned with NEXTAUTH_URL while preserving default.
+	values["CORS_ALLOWED_ORIGINS"] = AlignCORSOrigins(values["CORS_ALLOWED_ORIGINS"], values["NEXTAUTH_URL"])
 
 	return values, generated, nil
 }
@@ -132,6 +181,126 @@ func BuildDatabaseURL(values map[string]string) string {
 	return u.String()
 }
 
+// BuildRabbitMQURL assembles an AMQP connection URL from RABBITMQ_* values,
+// using net/url to properly encode the username and password.
+func BuildRabbitMQURL(values map[string]string) string {
+	user := valueOr(values, "RABBITMQ_DEFAULT_USER", "sirius")
+	pass := values["RABBITMQ_DEFAULT_PASS"]
+	host := valueOr(values, "RABBITMQ_HOST", "sirius-rabbitmq")
+	port := valueOr(values, "RABBITMQ_PORT", "5672")
+
+	u := &url.URL{
+		Scheme: "amqp",
+		User:   url.UserPassword(user, pass),
+		Host:   fmt.Sprintf("%s:%s", host, port),
+		Path:   "/",
+	}
+	return u.String()
+}
+
+// ensureRabbitMQ sets the login of the bundled broker and makes RABBITMQ_URL
+// match it. A RABBITMQ_URL that points to another broker is never changed.
+func ensureRabbitMQ(values, generated map[string]string, opts Options) error {
+	rawURL := strings.TrimSpace(values["RABBITMQ_URL"])
+	brokerURL, err := url.Parse(rawURL)
+	if err != nil {
+		brokerURL = nil
+	}
+	bundled := brokerURL != nil && strings.EqualFold(brokerURL.Hostname(), "sirius-rabbitmq")
+
+	user := strings.TrimSpace(values["RABBITMQ_DEFAULT_USER"])
+	if user == "" || strings.EqualFold(user, "guest") {
+		user = "sirius"
+	}
+
+	if !opts.Force && IsPlaceholder(values["RABBITMQ_DEFAULT_PASS"]) && bundled && brokerURL.User != nil {
+		// The installation already uses its own broker account. Keep it.
+		urlPass, _ := brokerURL.User.Password()
+		if urlUser := brokerURL.User.Username(); urlUser != "" &&
+			!strings.EqualFold(urlUser, "guest") && !IsPlaceholder(urlPass) {
+			user = urlUser
+			values["RABBITMQ_DEFAULT_PASS"] = urlPass
+		}
+	}
+	values["RABBITMQ_DEFAULT_USER"] = user
+
+	if shouldGenerate(values["RABBITMQ_DEFAULT_PASS"], opts.Force) {
+		s, err := randomHex(16)
+		if err != nil {
+			return err
+		}
+		values["RABBITMQ_DEFAULT_PASS"] = s
+		generated["RABBITMQ_DEFAULT_PASS"] = s
+	}
+
+	if rawURL == "" {
+		values["RABBITMQ_URL"] = BuildRabbitMQURL(values)
+		return nil
+	}
+	if !bundled {
+		return nil
+	}
+
+	// The broker removes guest and sets the password of the configured user, so
+	// a URL that uses either must follow. Other accounts are left alone. Host,
+	// port, virtual host and options of the URL stay as they are.
+	urlUser := brokerURL.User.Username()
+	if urlUser != "" && !strings.EqualFold(urlUser, "guest") && urlUser != user {
+		return nil
+	}
+	if urlPass, _ := brokerURL.User.Password(); urlUser != user || urlPass != values["RABBITMQ_DEFAULT_PASS"] {
+		brokerURL.User = url.UserPassword(user, values["RABBITMQ_DEFAULT_PASS"])
+		values["RABBITMQ_URL"] = brokerURL.String()
+	}
+	return nil
+}
+
+// AlignCORSOrigins ensures the origin of nextAuthURL (scheme://host) is present
+// in corsOrigins, defaulting corsOrigins to http://localhost:3000 when empty.
+func AlignCORSOrigins(corsOrigins, nextAuthURL string) string {
+	trimmed := strings.TrimSpace(corsOrigins)
+	if trimmed == "" {
+		trimmed = "http://localhost:3000"
+	}
+	if trimmed == "*" {
+		return "*"
+	}
+
+	origin := extractOrigin(nextAuthURL)
+	if origin == "" {
+		return trimmed
+	}
+
+	parts := strings.Split(trimmed, ",")
+	cleaned := make([]string, 0, len(parts)+1)
+	for _, p := range parts {
+		item := strings.TrimSpace(p)
+		if item == "" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimRight(item, "/"), origin) {
+			return trimmed
+		}
+		cleaned = append(cleaned, item)
+	}
+	if len(cleaned) == 0 {
+		cleaned = append(cleaned, "http://localhost:3000")
+		if strings.EqualFold("http://localhost:3000", origin) {
+			return "http://localhost:3000"
+		}
+	}
+	cleaned = append(cleaned, origin)
+	return strings.Join(cleaned, ",")
+}
+
+func extractOrigin(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + u.Host
+}
+
 func valueOr(m map[string]string, key, fallback string) string {
 	if v := strings.TrimSpace(m[key]); v != "" {
 		return v
@@ -141,7 +310,7 @@ func valueOr(m map[string]string, key, fallback string) string {
 
 func IsPlaceholder(v string) bool {
 	s := strings.ToLower(strings.TrimSpace(v))
-	if s == "" {
+	if s == "" || s == "guest" {
 		return true
 	}
 
@@ -155,6 +324,7 @@ func IsPlaceholder(v string) bool {
 		"your_",
 		"your-",
 		"test-secret",
+		"test-api-key",
 		"ci-placeholder-api-key",
 	}
 	for _, p := range placeholders {

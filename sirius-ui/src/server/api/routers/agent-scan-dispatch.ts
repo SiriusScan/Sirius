@@ -74,3 +74,47 @@ export async function recordAgentDispatch(
   }
   throw new Error("Current scan kept changing during agent dispatch bookkeeping");
 }
+
+/**
+ * Transitions the agent sub-scan out of an active ("dispatching"/"running")
+ * state when dispatch completes immediately (e.g. zero connected agents or all
+ * dispatches failed). If no other enabled sub-scans remain active, also
+ * finalizes the top-level scan status so it never stays stuck in "running".
+ */
+export async function recordAgentDispatchTerminal(
+  store: CurrentScanStore,
+  scanId: string,
+  terminalStatus: "completed" | "failed",
+  nowIso: () => string = () => new Date().toISOString(),
+): Promise<void> {
+  for (let attempt = 0; attempt < maxUpdateAttempts; attempt++) {
+    const raw = await store.read();
+    if (raw === null) return;
+    const scan = JSON.parse(Buffer.from(raw, "base64").toString("utf-8")) as ScanResult | null;
+    if (scan?.id !== scanId || !active(scan.status)) return;
+
+    const agent = scan.sub_scans?.agent;
+    if (!agent?.enabled || !active(agent.status)) return;
+
+    agent.status = terminalStatus;
+
+    const statuses = Object.values(scan.sub_scans ?? {})
+      .filter((sub) => sub?.enabled)
+      .map((sub): string => sub.status);
+    if (!statuses.some(active)) {
+      // Same rule as the scanner and agent services, which also finalize scans.
+      scan.status = statuses.includes("failed")
+        ? "failed"
+        : statuses.includes("cancelled")
+        ? "cancelled"
+        : "completed";
+      if (!scan.end_time) {
+        scan.end_time = nowIso();
+      }
+    }
+
+    const updated = Buffer.from(JSON.stringify(scan)).toString("base64");
+    if (updated === raw || await store.compareAndSet(raw, updated)) return;
+  }
+  throw new Error("Current scan kept changing during agent dispatch finalization");
+}

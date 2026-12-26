@@ -969,8 +969,9 @@ func GetVulnerabilityHosts(c *fiber.Ctx) error {
 
 	hosts, err := host.GetVulnerabilityHosts(vulnID)
 	if err != nil {
+		slog.Error("Vulnerability host lookup failed", "error", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Error retrieving vulnerability hosts: " + err.Error(),
+			"error": "Error retrieving vulnerability hosts",
 		})
 	}
 

@@ -31,8 +31,20 @@ When a check finds the problem again, the finding is `active` again. It keeps it
 `first_seen`, and `reopened_at` is set. Neither a finding nor a clean check
 changes the status `false_positive`.
 
-Most Nmap findings, all Scribe findings, and agent templates without a
-`clean_regex` never send a clean result. Their findings stay `active`.
+Only agent templates with an explicit safe result (`clean_regex`) can resolve
+findings automatically. Nmap and Scribe findings remain active. A scan limited
+to selected templates cannot resolve findings.
+
+For example, SSH-001 can confirm an explicit `PermitRootLogin no` in a simple
+`/etc/ssh/sshd_config`. Removing the line, commenting it out or relying on a
+default leaves the finding active. Files with `Include`, `Match`, quotes or
+escapes require manual review. The check cannot confirm an sshd reload.
+
+For older agent findings, run a full scan after the agent has synced all
+templates. The original template and agent must be identifiable, and every
+template that could report the same finding must check fixed files. Allow at
+least five minutes after the last detection before starting that scan. Findings
+without enough evidence stay active.
 
 `resolved` means that the check found the safe state it looks for. It does not
 mean that the host is safe.

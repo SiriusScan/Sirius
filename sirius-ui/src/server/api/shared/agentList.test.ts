@@ -13,9 +13,9 @@ test("zero agents skip the legacy queue", { timeout: 2000 }, async () => {
 test("legacy responses have a two-second wait and errors remain visible", async () => {
   assert.deepEqual(await readAgentList("{}", async (timeoutMs) => {
     assert.equal(timeoutMs, 2000);
-    return '["b"]';
+    return ["b"];
   }), ["b"]);
-  await assert.rejects(readAgentList("malformed", async () => "[null]"));
+  await assert.rejects(readAgentList("malformed", async () => [null]));
 });
 
 test("alert once at three timeouts per queue in a rolling minute", () => {

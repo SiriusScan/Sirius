@@ -1,4 +1,5 @@
 import { readAgentList } from "../shared/agentList";
+import { requestAgent } from "~/server/agentRpc";
 import { z } from "zod";
 import {
   createTRPCRouter,
@@ -29,13 +30,11 @@ export const agentRouter = createTRPCRouter({
     try {
       const cached = await valkey.get("connected_agents");
       const connectedAgentIds = await readAgentList(cached, async (timeoutMs) => {
-        const message = JSON.stringify({
+        return requestAgent({
           action: "list_agents",
           userId: ctx.session.user.id,
           timestamp: new Date().toISOString(),
-        });
-        await handleSendMsg("agent_commands", message);
-        return waitForResponse("agent_response", timeoutMs);
+        }, { timeoutMs });
       });
       if (connectedAgentIds.length === 0) return [];
 

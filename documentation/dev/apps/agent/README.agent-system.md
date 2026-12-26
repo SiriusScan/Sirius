@@ -690,6 +690,10 @@ The UI requires private replies and checks the correlation ID before accepting a
 response. A timeout after dispatch leaves command execution uncertain. Check the
 target before repeating a command with side effects.
 
+The engine terminal service can recreate its reply queue for a late result.
+The UI retries deletion after 1, 10 and 60 minutes. A UI restart cancels these
+timers, and a later result can remain in RabbitMQ until the broker restarts.
+
 #### Message Examples
 
 **Command Message**:

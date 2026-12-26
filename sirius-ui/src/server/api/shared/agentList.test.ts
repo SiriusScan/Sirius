@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readAgentList } from "./agentList";
 import { createTimeoutMonitor } from "./queueTimeouts";
-import { QueueNameSchema } from "./browserQueues";
+import { communityServerExtension } from "../../extensions/community";
 
 test("browser queue messages cannot bypass agent or scan controls", () => {
-  for (const queue of ["scan", "scan_control", "agent_commands", "agent_response", "agent_response.rpc.example"]) {
-    assert.equal(QueueNameSchema.safeParse(queue).success, false, queue);
-  }
+  assert.equal(communityServerExtension.routerNamespaces?.some(({ namespace }) => namespace === "queue"), false);
 });
 
 test("zero agents skip the legacy queue", { timeout: 2000 }, async () => {

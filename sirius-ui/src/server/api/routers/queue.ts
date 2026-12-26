@@ -1,28 +1,14 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
-import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
-import { z } from "zod";
 import amqp, { type Connection, type Channel } from "amqplib";
 
 export const RABBITMQ_URL =
   process.env.RABBITMQ_URL || "amqp://guest:guest@sirius-rabbitmq:5672/";
-
-import { QueueNameSchema } from "../shared/browserQueues";
 
 export const QUEUE_OPTIONS = {
   durable: false,
   autoDelete: false,
   exclusive: false,
 } as const;
-
-export const queueRouter = createTRPCRouter({
-  sendMsg: protectedProcedure
-    .input(z.object({ queue: QueueNameSchema, message: z.string().min(1) }))
-    .mutation(async ({ input }) => {
-      const { queue, message } = input;
-      await handleSendMsg(queue, message);
-      return true;
-    }),
-});
 
 export async function handleSendMsg(
   queue: string,

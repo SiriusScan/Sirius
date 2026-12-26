@@ -8,7 +8,7 @@ import { ScribeModuleLibrary } from "./ScribeModuleLibrary";
 const fixture: ScribeModule = {
   id: "fixture", title: "Fixture", description: "", path: "", sha256: "",
   dialect: "", minApiVersion: "", severity: "info", capabilities: [],
-  references: [], cve: [], enabledByDefault: false,
+  references: [], cve: [], enabledByDefault: false, policyArgs: [],
 };
 
 test("default badges and catalog guidance reflect the loaded catalog", () => {

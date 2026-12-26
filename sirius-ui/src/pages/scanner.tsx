@@ -451,7 +451,10 @@ const ScannerContent: React.FC = () => {
         )}
         {activeView === "advanced" && (
           <div className="scanner-section scanner-section-padding scanner-section-hover">
-            <AdvancedView onAgentConfigChange={setAdvancedAgentConfig} />
+            <AdvancedView
+              agentConfig={advancedAgentConfig}
+              onAgentConfigChange={setAdvancedAgentConfig}
+            />
           </div>
         )}
       </div>

@@ -6,19 +6,23 @@ import { type AgentScanConfig, type AgentScanMode } from "~/types/scanTypes";
 type ScannerType = "nmap" | "agent";
 
 interface AdvancedViewProps {
+  /** The saved override, or undefined when there is none. Read on mount only. */
+  agentConfig?: AgentScanConfig;
   onAgentConfigChange?: (config: AgentScanConfig | undefined) => void;
 }
 
 const AdvancedView: React.FC<AdvancedViewProps> = ({
+  agentConfig,
   onAgentConfigChange,
 }) => {
   const [activeScanner, setActiveScanner] = useState<ScannerType>("nmap");
 
-  // Agent settings (opt-in override; do not force agent scans merely by opening Advanced)
-  const [agentSyncEnabled, setAgentSyncEnabled] = useState(false);
-  const [agentScanMode, setAgentScanMode] = useState("comprehensive");
-  const [agentTimeout, setAgentTimeout] = useState(300);
-  const [agentConcurrency, setAgentConcurrency] = useState(3);
+  // Agent settings (opt-in override; do not force agent scans merely by opening Advanced).
+  // This view is remounted each time its tab opens, so start from the parent's config.
+  const [agentSyncEnabled, setAgentSyncEnabled] = useState(agentConfig?.enabled ?? false);
+  const [agentScanMode, setAgentScanMode] = useState<string>(agentConfig?.mode ?? "comprehensive");
+  const [agentTimeout, setAgentTimeout] = useState(agentConfig?.timeout ?? 300);
+  const [agentConcurrency, setAgentConcurrency] = useState(agentConfig?.concurrency ?? 3);
 
   // Notify parent of agent config changes
   useEffect(() => {

@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import React from "react";
+import superjson from "superjson";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createTRPCReact, getQueryKey } from "@trpc/react-query";
+import type { DeduplicatedVulnerability, HostFindingObservation, VulnerabilityWithSource } from "~/components/host/types";
+import type { AppRouter } from "~/server/api/root";
+import { api } from "~/utils/api";
+import { HostEvidence, selectHostEvidence } from "./HostEvidence";
+
+type Fields = Record<string, unknown>;
+type CapturedRecord = {
+  vid: string;
+  title: string;
+  metadata: {
+    port: number;
+    protocol: string;
+    finding_metadata: Fields;
+    data?: { assessment?: { observations?: Fields } };
+  };
+};
+type CapturedPayload = {
+  host: { ip: string; vulnerabilities: CapturedRecord[] };
+  source: { name: string; version: string };
+};
+type StoredRow = {
+  VID: string;
+  Port: number;
+  EndpointPort: number;
+  EndpointProtocol: string;
+  Fields: Fields;
+};
+type SourceResponse = NonNullable<Parameters<typeof selectHostEvidence>[0]>;
+
+void test("round-trips loopback evidence through Community source storage and HostEvidence", () => {
+  const read = (file: string) =>
+    JSON.parse(readFileSync(`${process.env.CROSS_LAYER_OUTPUT}/${file}.json`, "utf8"));
+  const response: SourceResponse = read("source-get");
+  const stored: StoredRow[] = read("jsonb");
+  const trpc = createTRPCReact<AppRouter>();
+  const queryClient = new QueryClient();
+  const client = trpc.createClient({ links: [], transformer: superjson });
+  const host = { ip: "127.0.0.1", hostname: "Loopback fixture", os: "" };
+  const ip = "127.0.0.1";
+  assert.equal(response.IP, ip);
+  queryClient.setQueryData(getQueryKey(api.host.getHostWithSources, { ip }, "query"), response);
+  assert.equal(stored.length, 15);
+  const rows = response.vulnerability_sources;
+  assert.ok(rows);
+  assert.equal(rows.length, 15);
+  const expected = [
+    ["mysql-0", "SCRIBE-MYSQL-GREETING-MYSQL-SERVER-EOL", {
+      product: "MySQL Server", release: "5.7.44", end_of_support_date: "2023-10-25",
+      end_of_support_reached: true, deployment_support_verified: false,
+    }],
+    ["mysql-1", "SCRIBE-MYSQL-GREETING-MARIADB-SERVER-EOL", {
+      product: "MariaDB Server", release: "10.6.28", end_of_support_date: "2026-07-06",
+      end_of_support_reached: true, deployment_support_verified: false,
+    }],
+    ["tls10", "SCRIBE-TLS-NEGOTIATION-TLS10", {
+      protocol: "TLS 1.0", min_tls_version: "tls1.2", tls_version_code: 769,
+      policy_id: "rfc8996-min-tls12", observation_complete: true, policy_match: true,
+    }],
+    ["tls11", "SCRIBE-TLS-NEGOTIATION-TLS11", {
+      protocol: "TLS 1.1", min_tls_version: "tls1.2", tls_version_code: 770,
+      policy_id: "rfc8996-min-tls12", observation_complete: true, policy_match: true,
+    }],
+    ["redis", "SCRIBE-PUBLISHED-SERVER-INFO-REDIS-EOL", {
+      declared_product: "redis", release: "7.0.15",
+      decision_scope: "declared_product_upstream_lifecycle", source_kind: "redis_hello_resp3",
+      evaluated_at: "2026-12-11T00:00:00Z", upstream_unsupported_by: "2026-08-18T03:15:58Z",
+      running_product_verified: false, deployment_support_verified: false, end_of_support_reached: true,
+    }],
+    ["sql", "SCRIBE-TDS-PRELOGIN-BUILD-MICROSOFT-SQL-SERVER-EOL", {
+      product: "Microsoft SQL Server", release: "13.0-sp3", build: "13.0.6500",
+      decision_scope: "upstream_lifecycle_observation", source_kind: "tds_prelogin_version",
+      evaluated_at: "2026-12-11T00:00:00Z", end_of_support_date: "2026-07-14",
+      transport_encrypted: false, paid_esu_program_active: true,
+      paid_esu_entitlement_verified: false, deployment_support_verified: false,
+    }],
+    ["nginx", "SCRIBE-HTTP-SERVER-RELEASE-NGINX-EOL", {
+      product: "nginx", release: "1.28.3", release_published_date: "2026-03-24",
+      decision_scope: "upstream_lifecycle_observation", source_kind: "http_server_header",
+      evaluated_at: "2026-04-15T00:00:00Z", end_of_support_date: "2026-04-14",
+      support_tier: "historical_stable_eol", deployment_support_state: "unknown",
+      prerequisites_verified: false, exploitation_verified: false,
+    }],
+    ["smb", "SCRIBE-SMB-NEGOTIATE-SIGNING-OPTIONAL", {
+      policy_id: "corp-smb-signing-v1", signing_enabled: true, signing_required: false,
+      observation_complete: true, policy_match: true, negotiation_scope: "pre_session_smb2_3",
+    }, 3],
+    ["smb", "SCRIBE-SMB-NEGOTIATE-SMB-ENCRYPTION-UNSUPPORTED", {
+      policy_id: "corp-smb-encryption-v1", encryption_capable: false,
+      observation_complete: true, policy_match: true, evidence_class: "policy",
+      negotiation_scope: "pre_session_smb2_3", full_smb3_dialect_offer: true, dialect: "2.1",
+    }, 2],
+    ["tds", "SCRIBE-DATABASE-TRANSPORT-TDS-CLEAR", {
+      protocol: "tds", source_kind: "live-tds-prelogin", policy_id: "encrypt-app-traffic",
+      policy_match: true, negotiation_complete: true, transport_encrypted: false,
+      packet_count: 1, vantage_class: "loopback",
+    }, 2],
+    ["esxi", "SCRIBE-VIRTUALIZATION-PUBLIC-BUILD-VMWARE-ESXI-EOL", {
+      product: "VMware ESXi", release: "7.0", version: "7.0.3", build: "24784741",
+      decision_scope: "upstream_lifecycle_observation", source_kind: "vmware_vim25_retrieve_service_content",
+      service_role: "esxi-host-management", transport_encrypted: true,
+      support_tier: "upstream_general_support", lifecycle_phase: "technical_guidance_no_security_patches",
+      evaluated_at: "2026-12-11T00:00:00Z", general_support_end_date: "2025-10-02",
+      security_support_ended: true, technical_guidance_end_date: "2027-04-02",
+      technical_guidance_includes_security_patches: false, extended_support_entitlement_verified: false,
+      deployment_support_verified: false,
+    }],
+  ] as const;
+  assert.equal(selectHostEvidence(response, ip, "missing-id"), undefined);
+  for (const [file, vid, fields, count = 1] of expected) {
+    const files = file === "tds" ? ["tds-unencrypted", "tds-login-packet-only"] : [file];
+    const records = files.flatMap((name) => {
+      const payload: CapturedPayload = read(`payloads/${name}`);
+      assert.equal(payload.host.ip, ip);
+      assert.equal(payload.source.name, "scribe");
+      return payload.host.vulnerabilities.filter((record) => record.vid === vid)
+        .map((record) => ({ ...record, sourceVersion: payload.source.version }));
+    });
+    assert.equal(records.length, count, vid);
+    const ports = new Set<number>();
+    const selected: DeduplicatedVulnerability | undefined = selectHostEvidence(response, ip, vid.toLowerCase());
+    assert.equal(selectHostEvidence(response, "127.0.0.2", vid), undefined);
+    assert.ok(selected, vid);
+    assert.deepEqual(selected.sources, ["scribe"]);
+    assert.equal(selected.observations.length, records.length);
+    const html = renderToStaticMarkup(
+      <trpc.Provider client={client} queryClient={queryClient}>
+        <QueryClientProvider client={queryClient}>
+          <HostEvidence vid={vid} hosts={[host]} />
+        </QueryClientProvider>
+      </trpc.Provider>,
+    );
+    assert.ok(html.includes("Loopback fixture (127.0.0.1)"), vid);
+    assert.ok(html.includes("Finding details"), vid);
+    for (const { title, metadata, sourceVersion } of records) {
+      const { port, protocol, finding_metadata: captured } = metadata;
+      assert.ok(Number.isInteger(port) && port > 0);
+      assert.equal(protocol, "tcp");
+      ports.add(port);
+      if (file !== "tds") assert.equal(captured.schema_version, 1);
+      if (file === "redis" || file === "sql" || file === "nginx" || file === "esxi") {
+        assert.equal(captured.catalog_condition_id, vid);
+        assert.equal(captured.evidence_class, "lifecycle");
+      }
+      const section = html.split('title="Endpoint this source reported the finding on"')
+        .find((part) => part.startsWith(`>tcp/${port}<`));
+      assert.ok(section, `${vid} rendered tcp/${port}`);
+      let endpointFields = {};
+      if (file === "tds") {
+        const loginOnly = captured.transport_mode === "login-packet-only";
+        endpointFields = {
+          transport_mode: loginOnly ? "login-packet-only" : "unencrypted",
+          tls_offered: loginOnly,
+          encryption_mode: loginOnly ? "encrypt_off" : "encrypt_not_sup",
+          encryption_code: loginOnly ? 0 : 2,
+        };
+      }
+      if (file === "smb") {
+        endpointFields = {
+          dialect: captured.dialect,
+          signing_required: captured.signing_required,
+          encryption_capable: captured.encryption_capable,
+        };
+      }
+      for (const [key, value] of Object.entries({ ...endpointFields, ...fields })) {
+        assert.equal(captured[key], value, `${vid} ${key}`);
+        const rendered = section.split(`>${key}</dt>`)[1]?.match(/^<dd[^>]*><span[^>]*>([^<]*)<\/span>/)?.[1];
+        assert.equal(rendered, String(value), `${vid} tcp/${port} rendered ${key}`);
+      }
+      const dbRows = stored.filter((row) => row.VID === vid && row.EndpointPort === port);
+      assert.deepEqual(dbRows, [{ VID: vid, Port: port, EndpointPort: port, EndpointProtocol: protocol, Fields: captured }]);
+      const sourceRows: (VulnerabilityWithSource | null)[] = rows.filter((row) => row?.VID === vid && row.endpoint_port === port);
+      assert.equal(sourceRows.length, 1);
+      const [row] = sourceRows;
+      assert.ok(row);
+      assert.equal(row.port, port);
+      assert.equal(row.endpoint_protocol, protocol);
+      assert.equal(row.source, "scribe");
+      assert.equal(row.source_version, sourceVersion);
+      assert.deepEqual((row.finding as { metadata: { finding_metadata: Fields } }).metadata.finding_metadata, captured);
+      const observation: HostFindingObservation | undefined = selected.observations.find(({ key }) => key === `source:scribe|tcp/${port}`);
+      assert.deepEqual(JSON.parse(JSON.stringify(observation?.snapshot?.scribe?.findingFields)), captured);
+      assert.ok(html.includes(`>tcp/${port}<`), vid);
+      assert.ok(html.includes(title), vid);
+    }
+    assert.equal(ports.size, records.length);
+    for (const row of rows) {
+      if (row && row.VID !== vid) assert.ok(!html.includes(row.Title), row.Title);
+    }
+    if (file === "tds") {
+      assert.deepEqual(records.map((r) => r.metadata.finding_metadata.transport_mode).sort(),
+        ["login-packet-only", "unencrypted"]);
+    }
+  }
+
+  const smb: CapturedPayload = read("payloads/smb");
+  const signing = smb.host.vulnerabilities.filter((r) => r.vid === "SCRIBE-SMB-NEGOTIATE-SIGNING-OPTIONAL");
+  const encryption = smb.host.vulnerabilities.filter((r) => r.vid === "SCRIBE-SMB-NEGOTIATE-SMB-ENCRYPTION-UNSUPPORTED");
+  assert.equal(smb.host.vulnerabilities.length, 5);
+  assert.deepEqual(signing.map((r) => r.metadata.finding_metadata.dialect).sort(), ["2.1", "3.1.1", "3.1.1"]);
+  const paired = signing.find((r) => r.metadata.finding_metadata.dialect === "2.1");
+  assert.ok(paired);
+  assert.deepEqual(encryption.map((r) => r.metadata.finding_metadata.signing_required).sort(), [false, true]);
+  const encryptionAlone = encryption.find((r) => r.metadata.finding_metadata.signing_required === true);
+  const summary = encryptionAlone?.metadata.data?.assessment?.observations;
+  assert.ok(summary);
+  assert.equal(summary.signing_policy_id, "corp-smb-signing-v1");
+  assert.equal(summary.signing_policy_match, false);
+  assert.equal(summary.encryption_policy_id, "corp-smb-encryption-v1");
+  assert.equal(summary.encryption_policy_match, true);
+  assert.equal(summary.policy_id, undefined);
+  assert.equal(summary.policy_match, undefined);
+  assert.ok(encryption.some((r) => r.metadata.port === paired.metadata.port &&
+    r.metadata.finding_metadata.signing_required === false));
+  const ambiguous = signing.find((r) => r.metadata.finding_metadata.dialect === "3.1.1" &&
+    r.metadata.finding_metadata.encryption_capable === false);
+  assert.ok(ambiguous);
+  assert.ok(!encryption.some((r) => r.metadata.port === ambiguous.metadata.port));
+});

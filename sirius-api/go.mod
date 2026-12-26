@@ -3,7 +3,7 @@ module github.com/SiriusScan/sirius-api
 go 1.24.0
 
 require (
-	github.com/SiriusScan/go-api v0.0.40-0.20261226105211-4531dfe9d86f // Draft pin for SiriusScan/go-api#43; replace with the release tag.
+	github.com/SiriusScan/go-api v0.0.40-0.20261226105631-02c3b579a911 // Draft pin for SiriusScan/go-api#43; replace with the release tag.
 	github.com/getkin/kin-openapi v0.132.0
 	github.com/gofiber/fiber/v2 v2.49.2
 	github.com/google/uuid v1.6.0

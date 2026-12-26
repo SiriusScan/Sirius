@@ -39,6 +39,11 @@ unavailable files and commands), timeouts and cancellation block all resolution.
 Use a repository of checks that can run on the host. A platform exclusion is
 allowed, but the excluded step cannot clear a finding.
 
+Run `internal:template-scan --all` as a standalone agent command with REST
+reporting configured. Coordinated scans (including the UI's `--scan-id` jobs)
+cannot confirm that the parent scan finished without cancellation. They still
+report detections, but cannot resolve findings.
+
 For example, SSH-001 can confirm an explicit `PermitRootLogin no` in a simple
 `/etc/ssh/sshd_config`. Removing the line, commenting it out or relying on a
 default leaves the finding active. Files with `Include`, `Match`, quotes or

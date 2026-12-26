@@ -282,6 +282,7 @@ void test("a newer resolved copy of an observation does not hide an active one",
     assert.equal(finding?.observations.length, 1);
     assert.equal(finding?.status, "active");
     assert.equal(finding?.description, "active copy");
+    assert.equal(finding?.observations[0]?.status, "active");
   }
 });
 

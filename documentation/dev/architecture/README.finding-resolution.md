@@ -33,7 +33,11 @@ changes the status `false_positive`.
 
 Only agent templates with an explicit safe result (`clean_regex`) can resolve
 findings automatically. Nmap and Scribe findings remain active. A scan limited
-to selected templates cannot resolve findings.
+to selected templates cannot resolve findings. The entire scan must succeed:
+missing or stale synced templates, discovery errors, failed steps (including
+unavailable files and commands), timeouts and cancellation block all resolution.
+Use a repository of checks that can run on the host. A platform exclusion is
+allowed, but the excluded step cannot clear a finding.
 
 For example, SSH-001 can confirm an explicit `PermitRootLogin no` in a simple
 `/etc/ssh/sshd_config`. Removing the line, commenting it out or relying on a

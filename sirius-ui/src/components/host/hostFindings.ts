@@ -197,7 +197,9 @@ export function normalizeHostFindings(
     allObservations.set(id, [...(allObservations.get(id) ?? []), { evidence, row }]);
     const byObservation = findings.get(id) ?? new Map<string, Observation>();
     const existing = byObservation.get(key);
-    if (!existing || newestFirst(evidence, existing.evidence) < 0) {
+    const active = readFindingStatus(evidence.status) === "active";
+    const wasActive = readFindingStatus(existing?.evidence.status) === "active";
+    if (!existing || (active !== wasActive ? active : newestFirst(evidence, existing.evidence) < 0)) {
       byObservation.set(key, { evidence, row });
     }
     findings.set(id, byObservation);
@@ -211,14 +213,13 @@ export function normalizeHostFindings(
     const all = (allObservations.get(cve) ?? []).sort((a, b) =>
       newestFirst(a.evidence, b.evidence),
     );
-    const latest = (
-      all.find(({ evidence }) => readFindingStatus(evidence.status) === "active") ?? ordered[0]
-    )?.row;
-    if (!latest) continue;
+    const primary = all.find(({ evidence }) => readFindingStatus(evidence.status) === "active") ?? ordered[0];
+    if (!primary) continue;
+    const latest = primary.row;
 
     const observations = ordered.map(({ evidence }) => evidence);
     const riskScore = latest.RiskScore;
-    const compact = observations[0]?.snapshot?.scribe || isScribeRecord(cve);
+    const compact = primary.evidence.snapshot?.scribe || isScribeRecord(cve);
     const title = readText(latest.Title);
     const description = readText(latest.Description) ?? "No description available";
     normalized.push({

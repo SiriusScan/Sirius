@@ -83,12 +83,12 @@ func TestFindingResolutionRoutes(t *testing.T) {
 	if err := db.Create(&models.Vulnerability{VID: vid, Title: "test", Description: "test finding"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	check := `"id":"template:TEST","revision":"sha256:` + strings.Repeat("a", 64) + `","context":"agent:web-01"`
+	check := `"id":"template:TEST","revision":"sha256:` + strings.Repeat("a", 64) + `","context":"agent:web-01;uid:0;env:1"`
 	finding := `{"vid":"` + vid + `","title":"test","description":"test finding","metadata":{"check":{` + check + `}}}`
 	report := func(start time.Time, finding, clean, extra string) {
 		t.Helper()
 		at := func(d time.Duration) string { return start.Add(d).Format(time.RFC3339Nano) }
-		body := fmt.Sprintf(`{"host":{"ip":"192.0.2.77","vulnerabilities":[%s]},"source":{"name":"test"}%s,
+		body := fmt.Sprintf(`{"host":{"ip":"192.0.2.77","hid":"web-01","vulnerabilities":[%s]},"source":{"name":"test"}%s,
 			"coverage":{"version":1,"started_at":%q,"completed_at":%q,"sent_at":%q,"clean_checks":[%s]}}`,
 			finding, extra, at(0), at(time.Second), time.Now().UTC().Format(time.RFC3339Nano), clean)
 		var stored struct {

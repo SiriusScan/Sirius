@@ -55,6 +55,10 @@ mean that the host is safe.
 
 ## API
 
+The legacy `/host/:id/vulnerability/:vulnId/history` route summarizes each source
+across endpoints. Use `/host/:ip/sources` or `/vulnerability/:id/hosts` for
+individual endpoint dates and statuses.
+
 `POST /host/with-source` accepts `coverage` and says in its response what
 happened to it:
 
